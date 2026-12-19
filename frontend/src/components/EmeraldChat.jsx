@@ -1,7 +1,43 @@
 import { useState, useEffect, useRef } from 'react';
+import MarkdownMessage from './MarkdownMessage';
+
+const CAPABILITIES = [
+    {
+        title: 'DGFT Policies',
+        desc: 'Import rules & bans',
+        icon: '🛡️',
+    },
+    {
+        title: 'Customs Duties',
+        desc: 'BCD, SWS & IGST',
+        icon: '📊',
+    },
+    {
+        title: 'Import Analysis',
+        desc: 'Landed cost & risk',
+        icon: '🌐',
+    },
+    {
+        title: 'Product URL Analysis',
+        desc: 'Global vs local price',
+        icon: '🔗',
+    },
+];
+
+const LAUNCHER_VARIANTS = [
+    { id: 'pulse-glow', name: 'Pulse Glow', desc: 'Subtle pulsing emerald aura' },
+    { id: 'orbital-sparkles', name: 'Orbital Sparkles', desc: 'Dual-orbit glowing particles' },
+    { id: 'holographic-emerald', name: 'Holographic Emerald', desc: 'Iridescent spinning prism ring' },
+    { id: 'energy-ripple', name: 'Energy Ripple', desc: 'Concentric shockwave rings' },
+    { id: 'floating-3d-gem', name: 'Floating 3D Gem', desc: 'Smooth 3D levitating tilt' },
+    { id: 'ai-energy-core', name: 'AI Energy Core', desc: 'Counter-rotating cyber rings' },
+];
 
 export default function EmeraldChat({ data }) {
-    const [isOpen, setIsOpen] = useState(true);
+    const [isOpen, setIsOpen] = useState(false);
+    const [launcherVariant, setLauncherVariant] = useState('pulse-glow');
+    const [animPaused, setAnimPaused] = useState(false);
+    const [showPlayground, setShowPlayground] = useState(false);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(false);
@@ -68,9 +104,8 @@ export default function EmeraldChat({ data }) {
             chips.push('What is CIF and BCD?');
         } else {
             chips.push('What is DGFT?');
-            chips.push('What is BCD and IGST?');
+            chips.push('What are BCD and IGST?');
             chips.push('How are customs duties calculated?');
-            chips.push('Can I import drones or electronics to India?');
         }
         return chips.slice(0, 3);
     };
@@ -79,7 +114,12 @@ export default function EmeraldChat({ data }) {
         const textToSend = queryText || input;
         if (!textToSend || typeof textToSend !== 'string' || textToSend.trim().length === 0) return;
 
-        const userMsg = { role: 'user', content: textToSend.trim() };
+        const userMsg = {
+            id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            role: 'user',
+            content: textToSend.trim(),
+        };
+        const assistantMsgId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const updatedMessages = [...messages, userMsg];
 
         setMessages(updatedMessages);
@@ -128,20 +168,19 @@ export default function EmeraldChat({ data }) {
             const decoder = new TextDecoder();
             let buffer = '';
             let streamedContent = '';
-            let messageCreated = false;
 
             const upsertAssistantMessage = (content, sources = [], isFinal = false) => {
                 setMessages((prev) => {
-                    if (!messageCreated) {
-                        messageCreated = true;
-                        return [...prev, { role: 'assistant', content, sources }];
+                    const idx = prev.findIndex((m) => m.id === assistantMsgId);
+                    if (idx === -1) {
+                        return [...prev, { id: assistantMsgId, role: 'assistant', content, sources }];
                     }
                     const next = [...prev];
-                    const last = next[next.length - 1];
-                    next[next.length - 1] = {
-                        ...last,
+                    const existing = next[idx];
+                    next[idx] = {
+                        ...existing,
                         content,
-                        sources: isFinal ? sources : (last.sources || []),
+                        sources: isFinal ? sources : (existing.sources || []),
                     };
                     return next;
                 });
@@ -178,7 +217,7 @@ export default function EmeraldChat({ data }) {
                 }
             }
 
-            if (!messageCreated) {
+            if (!streamedContent) {
                 upsertAssistantMessage('I could not generate an answer right now.', [], true);
             }
         } catch (err) {
@@ -236,7 +275,7 @@ export default function EmeraldChat({ data }) {
 
             {/* Main Chat Panel */}
             {isOpen ? (
-                <div className="w-[calc(100vw-2rem)] max-w-sm sm:w-96 h-[460px] sm:h-[490px] max-h-[80vh] glass-card flex flex-col border border-emerald-500/40 shadow-2xl overflow-hidden animate-card-pop">
+                <div className="w-[calc(100vw-2rem)] max-w-md sm:w-[420px] h-[480px] sm:h-[530px] max-h-[82vh] glass-card flex flex-col border border-emerald-500/40 shadow-2xl overflow-hidden animate-card-pop">
                     {/* Header */}
                     <div className="p-3.5 border-b border-white/15 flex items-center justify-between bg-emerald-950/60">
                         <div className="flex items-center gap-2.5">
@@ -265,44 +304,92 @@ export default function EmeraldChat({ data }) {
 
                     {/* Messages Area */}
                     <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                        {/* Initial Greeting */}
-                        <div className="glass-card p-3.5 rounded-2xl rounded-tl-none text-xs leading-relaxed text-white bg-emerald-950/40 border border-emerald-500/30 space-y-2">
-                            <p className="font-semibold">
-                                👋 {product?.name ? (
-                                    <>Ask me anything about the <span className="text-emerald-300 font-bold">{product.name}</span> import — compliance, costs, tariffs, or site terms.</>
-                                ) : (
-                                    <>Hello! I am <span className="text-emerald-300 font-bold">Emerald</span>, your AI Import & Customs Intelligence Assistant. Ask me anything about Indian customs tariffs, DGFT policies, import duties, or paste a link to get started!</>
-                                )}
-                            </p>
-                            {quickReplies.length > 0 && messages.length === 0 && (
-                                <div className="pt-2 border-t border-white/10 space-y-1.5">
-                                    <p className="text-[10px] font-bold text-white/70 uppercase">Quick Questions:</p>
-                                    <div className="flex flex-wrap gap-1.5">
-                                        {quickReplies.map((chip, idx) => (
-                                            <button
-                                                key={idx}
-                                                onClick={() => handleQuickReply(chip)}
-                                                className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white/10 text-emerald-200 border border-white/15 hover:bg-emerald-500/20 hover:text-white transition-colors cursor-pointer text-left"
-                                            >
-                                                {chip}
-                                            </button>
-                                        ))}
+                        {/* Empty-State Landing Screen (hidden once conversation starts) */}
+                        {messages.length === 0 && (
+                            <div className="space-y-4 py-1 animate-fade-in">
+                                {/* Welcome Section */}
+                                <div className="text-center space-y-1.5 px-2">
+                                    <div className="w-11 h-11 mx-auto rounded-2xl bg-emerald-950/80 border border-emerald-400/40 p-2 flex items-center justify-center shadow-lg shadow-emerald-950/50">
+                                        <img
+                                            src="/emerald-icon.png"
+                                            alt="Emerald AI"
+                                            className="w-full h-full object-contain filter drop-shadow-[0_0_8px_rgba(16,185,129,0.75)]"
+                                        />
                                     </div>
+                                    <h5 className="text-sm font-black text-white tracking-tight">
+                                        Hi, I&apos;m Emerald
+                                    </h5>
+                                    <p className="text-[11px] text-white/75 leading-relaxed max-w-[290px] mx-auto">
+                                        {product?.name ? (
+                                            <>Ask anything about <span className="text-emerald-300 font-semibold">{product.name}</span> — duties, compliance, or local prices.</>
+                                        ) : (
+                                            <>Your AI assistant for Indian import compliance, customs duties, and landed cost insights.</>
+                                        )}
+                                    </p>
                                 </div>
-                            )}
-                        </div>
+
+                                {/* Capability Cards */}
+                                <div className="grid grid-cols-2 gap-2">
+                                    {CAPABILITIES.map((cap) => (
+                                        <div
+                                            key={cap.title}
+                                            className="p-2.5 rounded-xl bg-emerald-950/45 border border-emerald-500/20 flex items-start gap-2"
+                                        >
+                                            <span className="text-sm leading-none mt-0.5" aria-hidden="true">{cap.icon}</span>
+                                            <div className="min-w-0">
+                                                <p className="text-[11px] font-bold text-white leading-tight truncate">
+                                                    {cap.title}
+                                                </p>
+                                                <p className="text-[10px] text-emerald-200/70 leading-snug mt-0.5">
+                                                    {cap.desc}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                {/* Quick Question Suggestions */}
+                                {quickReplies.length > 0 && (
+                                    <div className="space-y-1.5">
+                                        <p className="text-[10px] font-bold text-white/60 uppercase tracking-wider px-0.5">
+                                            Try asking
+                                        </p>
+                                        <div className="flex flex-col gap-1.5">
+                                            {quickReplies.map((chip, idx) => (
+                                                <button
+                                                    key={idx}
+                                                    type="button"
+                                                    onClick={() => handleQuickReply(chip)}
+                                                    className="w-full flex items-center justify-between gap-2 text-[11px] font-semibold px-3 py-2 rounded-xl bg-white/[0.06] text-emerald-100 border border-emerald-500/25 hover:bg-emerald-500/20 hover:border-emerald-400/50 hover:text-white transition-all cursor-pointer text-left"
+                                                >
+                                                    <span>{chip}</span>
+                                                    <span className="text-emerald-300 text-xs shrink-0">→</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {/* Conversation History */}
                         {messages.map((m, idx) => (
-                            <div key={idx} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                            <div key={m.id || idx} className={`flex flex-col gap-1 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                                <span className={`text-[10px] font-bold uppercase tracking-wider px-1 ${m.role === 'user' ? 'text-emerald-300/80' : 'text-white/60'}`}>
+                                    {m.role === 'user' ? 'You' : 'Emerald'}
+                                </span>
                                 <div
                                     className={
                                         m.role === 'user'
-                                            ? 'bg-emerald-600/90 text-white rounded-2xl rounded-tr-none px-3.5 py-2 text-xs font-medium shadow-md border border-emerald-400/30 max-w-[85%]'
-                                            : 'glass-card px-3.5 py-2.5 rounded-2xl rounded-tl-none text-xs leading-relaxed text-white max-w-[88%] bg-emerald-950/60 border border-emerald-500/30 space-y-1.5'
+                                            ? 'bg-emerald-600/90 text-white rounded-2xl rounded-tr-none px-3.5 py-2.5 text-xs leading-relaxed font-medium shadow-md border border-emerald-400/30 max-w-[85%] whitespace-pre-wrap break-words'
+                                            : 'glass-card px-3.5 py-3 rounded-2xl rounded-tl-none text-xs leading-relaxed text-white max-w-[90%] bg-emerald-950/60 border border-emerald-500/30 space-y-2'
                                     }
                                 >
-                                    <div className="whitespace-pre-wrap">{m.content}</div>
+                                    {m.role === 'user' ? (
+                                        m.content
+                                    ) : (
+                                        <MarkdownMessage content={m.content} />
+                                    )}
                                     {m.sources && m.sources.length > 0 && (
                                         <div className="pt-1.5 border-t border-white/10 flex flex-wrap gap-1">
                                             {m.sources.map((src, i) => (
@@ -352,17 +439,139 @@ export default function EmeraldChat({ data }) {
                     </form>
                 </div>
             ) : (
-                /* Floating Action Button */
-                <button
-                    onClick={() => {
-                        setIsOpen(true);
-                        if (showNudge) markNudgeDismissed();
-                    }}
-                    className="w-14 h-14 rounded-full bg-slate-950/90 flex items-center justify-center shadow-[0_0_25px_rgba(16,185,129,0.4)] pulse-glow cursor-pointer border-2 border-emerald-400/60 p-2.5 hover:scale-110 hover:border-emerald-300 transition-all duration-300 group"
-                    title="Ask Emerald Assistant"
-                >
-                    <img src="/emerald-icon.png" alt="Emerald Assistant" className="w-full h-full object-contain filter drop-shadow-[0_0_10px_rgba(16,185,129,0.9)] group-hover:rotate-12 transition-transform duration-300" />
-                </button>
+                <div className="flex flex-col items-end gap-2">
+                    {/* Dev-only Launcher Animation Playground */}
+                    {import.meta.env.DEV && showPlayground && (
+                        <div className="w-72 glass-card p-3.5 rounded-2xl border border-emerald-500/40 shadow-2xl space-y-2.5 animate-card-pop">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-extrabold text-emerald-300 uppercase tracking-wider">
+                                    Launcher Playground
+                                </span>
+                                <div className="flex items-center gap-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => setAnimPaused((p) => !p)}
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white/10 text-white hover:bg-emerald-500/30 border border-white/15 cursor-pointer transition-colors"
+                                    >
+                                        {animPaused ? 'Resume' : 'Pause'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setLauncherVariant('pulse-glow');
+                                            setAnimPaused(false);
+                                        }}
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white/10 text-emerald-200 hover:bg-emerald-500/30 border border-white/15 cursor-pointer transition-colors"
+                                    >
+                                        Reset
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPlayground(false)}
+                                        className="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-white/70 hover:text-white cursor-pointer"
+                                        aria-label="Close playground"
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                                {LAUNCHER_VARIANTS.map((v) => {
+                                    const active = launcherVariant === v.id;
+                                    return (
+                                        <button
+                                            key={v.id}
+                                            type="button"
+                                            onClick={() => setLauncherVariant(v.id)}
+                                            title={v.desc}
+                                            className={`text-left px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-all cursor-pointer ${
+                                                active
+                                                    ? 'bg-emerald-500/25 border-emerald-400 text-white shadow-sm'
+                                                    : 'bg-white/[0.05] border-white/10 text-white/80 hover:bg-white/10 hover:text-white'
+                                            }`}
+                                        >
+                                            <span className="block truncate">{v.name}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                        {/* Floating Action Button (Actual Launcher) */}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsOpen(true);
+                                if (showNudge) markNudgeDismissed();
+                            }}
+                            className={`relative w-14 h-14 rounded-full bg-slate-950/90 flex items-center justify-center shadow-[0_0_25px_rgba(16,185,129,0.4)] cursor-pointer border-2 border-emerald-400/60 p-2.5 hover:scale-110 hover:border-emerald-300 transition-all duration-300 group overflow-visible ${
+                                launcherVariant === 'pulse-glow' ? 'pulse-glow' : ''
+                            } ${animPaused ? 'emerald-anim-paused' : ''}`}
+                            style={launcherVariant === 'floating-3d-gem' ? { perspective: '240px' } : undefined}
+                            title="Ask Emerald Assistant"
+                            aria-label="Open Emerald Assistant"
+                        >
+                            {launcherVariant === 'orbital-sparkles' && (
+                                <>
+                                    <span className="pointer-events-none absolute -inset-2 rounded-full emerald-orbit-ring z-20">
+                                        <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-emerald-300 shadow-[0_0_10px_#6ee7b7]" />
+                                        <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-300 shadow-[0_0_8px_#67e8f9]" />
+                                    </span>
+                                    <span className="pointer-events-none absolute -inset-3 rounded-full emerald-orbit-ring-reverse z-20 opacity-85">
+                                        <span className="absolute top-1/2 -right-0.5 -translate-y-1/2 w-2 h-2 rounded-full bg-emerald-200 shadow-[0_0_8px_#a7f3d0]" />
+                                        <span className="absolute top-1/2 -left-0.5 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-teal-300 shadow-[0_0_6px_#5eead4]" />
+                                    </span>
+                                </>
+                            )}
+
+                            {launcherVariant === 'holographic-emerald' && (
+                                <>
+                                    <span className="pointer-events-none absolute -inset-[3px] rounded-full p-[3px] emerald-holo-ring z-0">
+                                        <span className="block w-full h-full rounded-full bg-slate-950/95" />
+                                    </span>
+                                    <span className="pointer-events-none absolute inset-0 rounded-full overflow-hidden z-20">
+                                        <span className="block w-1/2 h-full emerald-scan-beam" />
+                                    </span>
+                                </>
+                            )}
+
+                            {launcherVariant === 'energy-ripple' && (
+                                <>
+                                    <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-emerald-400/85 emerald-ripple-wave" />
+                                    <span className="pointer-events-none absolute inset-0 rounded-full border-2 border-cyan-300/70 emerald-ripple-wave-delay" />
+                                </>
+                            )}
+
+                            {launcherVariant === 'floating-3d-gem' && (
+                                <span className="pointer-events-none absolute inset-0 rounded-full overflow-hidden z-20 opacity-60">
+                                    <span className="block w-1/3 h-full emerald-scan-beam" />
+                                </span>
+                            )}
+
+                            {launcherVariant === 'ai-energy-core' && (
+                                <>
+                                    <span className="pointer-events-none absolute inset-1 rounded-full emerald-core-aura z-0" />
+                                    <span className="pointer-events-none absolute -inset-1.5 rounded-full border-2 border-dashed border-emerald-400/80 emerald-orbit-ring z-20" />
+                                    <span className="pointer-events-none absolute -inset-2.5 rounded-full border border-dotted border-cyan-400/70 emerald-orbit-ring-reverse z-20" />
+                                </>
+                            )}
+
+                            <img
+                                src="/emerald-icon.png"
+                                alt="Emerald Assistant"
+                                className={`relative z-10 w-full h-full object-contain filter drop-shadow-[0_0_10px_rgba(16,185,129,0.9)] transition-transform duration-300 ${
+                                    launcherVariant === 'floating-3d-gem'
+                                        ? 'emerald-float-3d-gem'
+                                        : launcherVariant === 'ai-energy-core'
+                                            ? 'emerald-core-img'
+                                            : 'emerald-gem-breathe group-hover:rotate-12'
+                                }`}
+                            />
+                        </button>
+                    </div>
+                </div>
             )}
         </div>
     );

@@ -112,8 +112,9 @@ function App() {
     }
   };
 
-  const handleManualSubmit = (overrides) => {
-    handleAnalyze(pendingUrl, overrides);
+  const handleManualSubmit = (manualData) => {
+    const { url: editedUrl, ...overrides } = manualData || {};
+    handleAnalyze(editedUrl || pendingUrl, overrides);
   };
 
   const handleReset = () => {

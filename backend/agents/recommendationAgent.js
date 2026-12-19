@@ -41,13 +41,16 @@ function calculateIntelligenceScore(savings, riskLevel, deliveryDays, compliance
 /**
  * Get score label and color
  */
-function getScoreLabel(score) {
-    if (score >= 80) return { label: 'Excellent deal to import!', color: '#10b981' };
-    if (score >= 65) return { label: 'Good deal to import', color: '#22c55e' };
-    if (score >= 50) return { label: 'Marginal — consider carefully', color: '#f59e0b' };
-    if (score >= 35) return { label: 'Not recommended to import', color: '#ef4444' };
+function getDealScoreLabel(score, hasLocalComparison = true) {
+    if (!hasLocalComparison) {
+        return { label: 'Deal Score (No local price)', color: '#f59e0b' };
+    }
+    if (score >= 80) return { label: 'Deal Score: Excellent', color: '#10b981' };
+    if (score >= 65) return { label: 'Deal Score: Good', color: '#22c55e' };
+    if (score >= 50) return { label: 'Deal Score: Marginal', color: '#f59e0b' };
+    if (score >= 35) return { label: 'Deal Score: Poor', color: '#ef4444' };
     if (score <= 5) return { label: 'Import PROHIBITED by law', color: '#dc2626' };
-    return { label: 'Strongly advise buying locally', color: '#ef4444' };
+    return { label: 'Deal Score: Buy Locally', color: '#ef4444' };
 }
 
 /**
@@ -77,27 +80,33 @@ async function recommendationAgent(
     const isComplianceProhibited = complianceLevel === 'PROHIBITED';
     const isComplianceRestricted = complianceLevel === 'RESTRICTED';
 
-    let recommendation, reason, savings;
+    const hasLocalComparison = Boolean(bestLocalPrice && bestLocalPrice > 0);
+    let recommendation, reason, savings, savingsText;
 
     // ── COMPLIANCE OVERRIDE ──
     if (isComplianceProhibited) {
         recommendation = '❌ Do Not Import';
         reason = `Importing this product may violate Indian import regulations. ${compliance.violations[0]?.message || 'This product is prohibited from import into India.'}`;
         savings = bestLocalPrice ? Math.round((bestLocalPrice - totalLandedCost) * 100) / 100 : 0;
+        savingsText = hasLocalComparison
+            ? (savings >= 0 ? `You save ₹${savings.toFixed(0)} by importing` : `You save ₹${Math.abs(savings).toFixed(0)} by buying locally`)
+            : 'No local price match found to calculate savings';
 
     } else if (isComplianceRestricted) {
         recommendation = '⚠️ Import Requires Authorization';
         reason = `This product requires special certification/license for import into India. ${compliance.violations[0]?.message || ''} Consider purchasing from certified Indian sellers.`;
         savings = bestLocalPrice ? Math.round((bestLocalPrice - totalLandedCost) * 100) / 100 : 0;
+        savingsText = hasLocalComparison
+            ? (savings >= 0 ? `You save ₹${savings.toFixed(0)} by importing` : `You save ₹${Math.abs(savings).toFixed(0)} by buying locally`)
+            : 'No local price match found to calculate savings';
 
     } else {
         // ── NORMAL RECOMMENDATION LOGIC ──
-        const hasLocalPrice = bestLocalPrice && bestLocalPrice > 0;
-
-        if (!hasLocalPrice) {
-            recommendation = 'Import the product';
-            reason = `${productName} does not appear to be readily available on major Indian marketplaces. Importing may be your best option.`;
+        if (!hasLocalComparison) {
+            recommendation = 'Local Price Unavailable — Check Manually';
+            reason = `${productName} did not match any active listings on Amazon India or Flipkart. Check local Indian retailers manually to compare against the landed import cost (₹${totalLandedCost.toFixed(0)}).`;
             savings = 0;
+            savingsText = 'No local price match found to calculate savings';
         } else {
             savings = Math.round((bestLocalPrice - totalLandedCost) * 100) / 100;
 
@@ -116,6 +125,9 @@ async function recommendationAgent(
                 recommendation = 'Buy locally in India';
                 reason = 'The imported price and local price are roughly the same. Buying locally is safer and faster.';
             }
+            savingsText = savings >= 0
+                ? `You save ₹${savings.toFixed(0)} by importing`
+                : `You save ₹${Math.abs(savings).toFixed(0)} by buying locally`;
         }
 
         // Moderate compliance warning — append to reason
@@ -124,8 +136,14 @@ async function recommendationAgent(
         }
     }
 
-    const intelligenceScore = calculateIntelligenceScore(savings, riskLevel, deliveryDays, complianceLevel);
-    const scoreInfo = getScoreLabel(intelligenceScore);
+    const dealScoreValue = calculateIntelligenceScore(savings, riskLevel, deliveryDays, complianceLevel);
+    const dealScoreInfo = getDealScoreLabel(dealScoreValue, hasLocalComparison);
+    const dealScore = {
+        score: dealScoreValue,
+        label: dealScoreInfo.label,
+        color: dealScoreInfo.color,
+        hasLocalComparison,
+    };
 
     const priceComparison = { importCost: totalLandedCost };
     if (amazonPrice) priceComparison['Amazon India'] = amazonPrice;
@@ -138,15 +156,11 @@ async function recommendationAgent(
             recommendation,
             reason,
             savings,
-            savingsText: savings >= 0
-                ? `You save ₹${savings.toFixed(0)} by importing`
-                : `You save ₹${Math.abs(savings).toFixed(0)} by buying locally`,
+            savingsText,
+            hasLocalComparison,
             complianceOverride: isComplianceProhibited || isComplianceRestricted,
-            importIntelligenceScore: {
-                score: intelligenceScore,
-                label: scoreInfo.label,
-                color: scoreInfo.color,
-            },
+            dealScore,
+            importIntelligenceScore: dealScore,
             priceComparison,
         },
     };

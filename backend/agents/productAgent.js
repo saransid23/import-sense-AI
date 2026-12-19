@@ -155,6 +155,8 @@ function resolveSymbolCurrency(symbol, marketplace, url) {
 
 function extractCurrencySymbolNearContext(text) {
   if (!text) return null;
+  const isoMatch = text.match(/\b(INR|USD|EUR|GBP|CAD|AUD|JPY|CNY|HKD|SGD|CHF|KRW|AED|SAR|MYR|THB|PHP|IDR|BRL|TRY|MXN|VND|SEK|NOK|DKK|PLN|CZK|HUF|NZD|RON)\b/i);
+  if (isoMatch) return isoMatch[1].toUpperCase();
   for (const [sym, code] of Object.entries(CURRENCY_SYMBOLS)) {
     if (sym.length > 1 && !/^[A-Z]{3}$/i.test(sym) && text.includes(sym)) return code;
   }
@@ -304,6 +306,34 @@ function cleanPrice(str, currencyHint) {
   return (val > 0 && val < 100000000) ? val : null;
 }
 
+// ─── URL Validation & Bot-Block Detection ────────────────────
+function isValidHttpUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedOrCaptchaHtml(html) {
+  if (!html || typeof html !== 'string') return false;
+  const lower = html.toLowerCase();
+  const blockMarkers = [
+    'enter the characters you see below',
+    'sorry, we just need to make sure you\'re not a robot',
+    'validatecaptcha',
+    'cf-browser-verification',
+    'attention required! | cloudflare',
+    'px-captcha',
+    'datadome',
+    'robot or human?',
+    'verify you are human',
+  ];
+  return blockMarkers.some(marker => lower.includes(marker));
+}
+
 // ─── Fetch Page ──────────────────────────────────────────────
 async function fetchPageHTML(url) {
   const ua = [
@@ -328,13 +358,19 @@ async function fetchPageHTML(url) {
     clearTimeout(timeout);
     if (!resp.ok) {
       console.log(`[ProductAgent] HTTP ${resp.status} for ${url}`);
-      return null;
+      const isBlockedStatus = resp.status === 403 || resp.status === 429 || resp.status === 503;
+      return { html: null, status: resp.status, blocked: isBlockedStatus };
     }
-    return await resp.text();
+    const html = await resp.text();
+    if (isBlockedOrCaptchaHtml(html)) {
+      console.log(`[ProductAgent] CAPTCHA/bot-block page detected for ${url}`);
+      return { html: null, status: resp.status, blocked: true };
+    }
+    return { html, status: resp.status, blocked: false };
   } catch (err) {
     clearTimeout(timeout);
     console.log(`[ProductAgent] Fetch failed: ${err.message}`);
-    return null;
+    return { html: null, status: null, blocked: false };
   }
 }
 
@@ -431,18 +467,24 @@ function extractFromMarketplaceSelectors($, marketplace, url) {
   const domainCurrency = detectCurrency(marketplace, url);
 
   if (marketplace.startsWith('Amazon')) {
-    result.name = $('#productTitle').text().trim() || null;
+    result.name = $('#productTitle').text().trim() || $('#title').text().trim() || null;
 
-    const priceText = $('.a-price .a-offscreen').first().text().trim()
+    const priceText = $('#corePrice_feature_div .a-price .a-offscreen').first().text().trim()
+      || $('#corePriceDisplay_desktop_feature_div .a-price .a-offscreen').first().text().trim()
+      || $('#apex_desktop .a-price .a-offscreen').first().text().trim()
       || $('#priceblock_ourprice').text().trim()
       || $('#priceblock_dealprice').text().trim()
-      || $('.a-price span.a-price-whole').first().text().trim();
+      || $('#corePrice_feature_div span.a-price-whole').first().text().trim();
 
     if (priceText) {
-      const parsedPrice = cleanPrice(priceText, domainCurrency);
+      const detectedFromPrice = extractCurrencySymbolNearContext(priceText);
+      const resolvedCur = detectedFromPrice
+        ? resolveSymbolCurrency(detectedFromPrice, marketplace, url) || detectedFromPrice
+        : domainCurrency;
+      const parsedPrice = cleanPrice(priceText, resolvedCur);
       if (parsedPrice) {
         result.price = parsedPrice;
-        result.currency = domainCurrency;
+        result.currency = resolvedCur;
       }
     }
 
@@ -461,7 +503,8 @@ function extractFromMarketplaceSelectors($, marketplace, url) {
       || $('.x-price-primary').first().text().trim();
 
     const currencyAttr = $('[itemprop="priceCurrency"]').attr('content');
-    result.currency = currencyAttr ? currencyAttr.toUpperCase() : domainCurrency;
+    const detectedFromPrice = extractCurrencySymbolNearContext(priceText);
+    result.currency = currencyAttr ? currencyAttr.toUpperCase() : (detectedFromPrice || domainCurrency);
 
     if (priceText) {
       result.price = cleanPrice(priceText, result.currency);
@@ -477,7 +520,8 @@ function extractFromMarketplaceSelectors($, marketplace, url) {
     const priceText = $('.product-price-value').first().text().trim()
       || $('.price--currentPrice').first().text().trim();
 
-    result.currency = domainCurrency || 'USD';
+    const detectedFromPrice = extractCurrencySymbolNearContext(priceText);
+    result.currency = detectedFromPrice || domainCurrency || 'USD';
     if (priceText) {
       result.price = cleanPrice(priceText, result.currency);
     }
@@ -487,19 +531,22 @@ function extractFromMarketplaceSelectors($, marketplace, url) {
   else if (marketplace === 'Shein') {
     result.name = $('.product-intro__head-name').text().trim() || null;
     const priceText = $('.product-intro__head-price').text().trim();
-    result.currency = domainCurrency || 'USD';
+    const detectedFromPrice = extractCurrencySymbolNearContext(priceText);
+    result.currency = detectedFromPrice || domainCurrency || 'USD';
     if (priceText) result.price = cleanPrice(priceText, result.currency);
   }
   else if (marketplace === 'iHerb') {
     result.name = $('#name').text().trim() || null;
     const priceText = $('.price').first().text().trim();
-    result.currency = domainCurrency || 'USD';
+    const detectedFromPrice = extractCurrencySymbolNearContext(priceText);
+    result.currency = detectedFromPrice || domainCurrency || 'USD';
     if (priceText) result.price = cleanPrice(priceText, result.currency);
   }
   else if (marketplace === 'Walmart') {
     result.name = $('h1[itemprop="name"]').text().trim() || $('h1.title').text().trim() || null;
     const priceText = $('span[itemprop="price"]').text().trim() || $('.price-characteristic').first().text().trim();
-    result.currency = 'USD';
+    const detectedFromPrice = extractCurrencySymbolNearContext(priceText);
+    result.currency = detectedFromPrice || 'USD';
     if (priceText) result.price = cleanPrice(priceText, result.currency);
   }
 
@@ -531,8 +578,14 @@ const HEURISTIC_PRICE_REGEX = new RegExp(
 function extractPriceHeuristic($, preferredCurrency, marketplace, url) {
   const allPrices = [];
 
-  // Scoped text parsing: search product containers first, fallback to body text
-  const targetContainers = $('#main-content, #product-detail, .product-info, #centerCol, body');
+  // Search only product-specific containers; never scan the entire document body.
+  // On Amazon, restrict strictly to verified main-product price containers.
+  const targetContainers = marketplace && marketplace.startsWith('Amazon')
+    ? $('#corePrice_feature_div, #corePriceDisplay_desktop_feature_div, #apex_desktop, #priceblock_ourprice, #priceblock_dealprice')
+    : $(
+      '#corePrice_feature_div, #apex_desktop, #priceblock_ourprice, #main-content, #product-detail, .product-info, #centerCol, [itemtype*="Product"]'
+    );
+  if (targetContainers.length === 0) return null;
   const containerText = targetContainers.text();
 
   let m;
@@ -554,11 +607,13 @@ function extractPriceHeuristic($, preferredCurrency, marketplace, url) {
   if (allPrices.length === 0) return null;
 
   const buyContextPrices = allPrices.filter(p => p.isBuyContext);
-  const candidates = buyContextPrices.length > 0 ? buyContextPrices : allPrices;
-
-  candidates.sort((a, b) => a.val - b.val);
-  const idx = Math.floor(candidates.length * 0.3);
-  return { price: candidates[idx].val, currency: candidates[idx].cur, source: 'heuristic' };
+  if (buyContextPrices.length > 0) {
+    return { price: buyContextPrices[0].val, currency: buyContextPrices[0].cur, source: 'heuristic' };
+  }
+  if (allPrices.length === 1) {
+    return { price: allPrices[0].val, currency: allPrices[0].cur, source: 'heuristic' };
+  }
+  return null;
 }
 
 // ─── STEP 5 & 6: Image / Title extraction ──────────────────────
@@ -613,16 +668,47 @@ function extractShipping(html) {
 }
 
 function matchDemoProduct(url) {
-  const lower = url.toLowerCase();
-  for (const product of demoProducts) {
-    if (product.keywords.some(kw => lower.includes(kw))) return product;
+  if (!url || typeof url !== 'string') return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.hostname.toLowerCase() !== 'demo.importsense.ai') {
+      return null;
+    }
+    const match = parsed.pathname.match(/^\/product\/([^/]+)\/?$/i);
+    if (!match) return null;
+    const demoId = match[1].toLowerCase();
+    return demoProducts.find(p => p.id.toLowerCase() === demoId) || null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 // ─── MAIN PRODUCT AGENT ─────────────────────────────────────
 async function productAgent(url) {
   console.log(`\n[ProductAgent] ─── Analyzing: ${url}`);
+
+  if (!isValidHttpUrl(url)) {
+    console.log(`[ProductAgent] ✗ Invalid URL`);
+    return {
+      agent: 'ProductAgent',
+      success: true,
+      data: {
+        name: 'International Product',
+        price: null,
+        currency: 'USD',
+        category: 'Other',
+        country: 'US',
+        marketplace: 'International Store',
+        imageUrl: null,
+        originalUrl: url,
+        shippingPrice: null,
+        priceExtracted: false,
+        needsManualInput: true,
+        scrapeStatus: 'invalid_url',
+        identity: { brand: null, model: null, storage: null, color: null, fullIdentity: null, identityConfidence: 'low' },
+      },
+    };
+  }
 
   const marketplace = identifyMarketplace(url);
   const demoMatch = matchDemoProduct(url);
@@ -657,10 +743,12 @@ async function productAgent(url) {
   }
 
   console.log(`[ProductAgent] Fetching page from ${marketplace}...`);
-  const html = await fetchPageHTML(url);
+  const fetchResult = await fetchPageHTML(url);
+  const html = fetchResult?.html || null;
 
   if (!html) {
-    console.log(`[ProductAgent] ✗ Could not fetch page — returning partial data from URL`);
+    const scrapeStatus = fetchResult?.blocked ? 'blocked_or_captcha' : 'page_fetch_failed';
+    console.log(`[ProductAgent] ✗ Could not fetch page (${scrapeStatus}) — requesting manual input`);
     const urlName = extractNameFromURL(url);
     const detectedCurrency = detectCurrency(marketplace, url);
     return {
@@ -677,7 +765,8 @@ async function productAgent(url) {
         originalUrl: url,
         shippingPrice: null,
         priceExtracted: false,
-        scrapeStatus: 'page_fetch_failed',
+        needsManualInput: true,
+        scrapeStatus,
         identity: { brand: null, model: null, storage: null, color: null, fullIdentity: urlName, identityConfidence: 'low' },
       },
     };
@@ -779,7 +868,7 @@ async function productAgent(url) {
 
   const confidence = (price && confidenceScore >= 65) ? 'high' : (price && confidenceScore >= 40) ? 'medium' : 'low';
   const fullIdentity = buildFullIdentity(brand, model, storage, color, null, rawName);
-  const finalName = (fullIdentity && fullIdentity !== rawName) ? fullIdentity : rawName;
+  const finalName = rawName || fullIdentity || 'International Product';
 
   let finalCurrency = (currency || 'USD').toUpperCase().trim();
   if (!/^[A-Z]{3}$/.test(finalCurrency)) {
@@ -800,6 +889,7 @@ async function productAgent(url) {
       originalUrl: url,
       shippingPrice,
       priceExtracted: price !== null,
+      needsManualInput: price === null,
       scrapeStatus: price ? 'success' : 'price_not_found',
       identity: {
         brand,
@@ -807,11 +897,26 @@ async function productAgent(url) {
         storage,
         color,
         sku: skuFromLD || null,
-        fullIdentity: finalName,
+        fullIdentity,
         identityConfidence: confidence,
       },
     },
   };
 }
+
+productAgent._internal = {
+  identifyMarketplace,
+  detectCurrency,
+  detectCountry,
+  isValidHttpUrl,
+  isBlockedOrCaptchaHtml,
+  matchDemoProduct,
+  extractFromJSONLD,
+  extractFromMetaTags,
+  extractFromMarketplaceSelectors,
+  extractPriceHeuristic,
+  cleanPrice,
+  extractCurrencySymbolNearContext,
+};
 
 module.exports = productAgent;

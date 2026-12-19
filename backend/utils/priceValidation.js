@@ -40,14 +40,24 @@ function isPricePlausible(price, currency, category) {
   return priceInUSD >= minPrice;
 }
 
+const CROSS_BORDER_USD_MARKETPLACES = new Set([
+  'AliExpress', 'Shein', 'Temu', 'Alibaba', 'Samsung Store', 'Apple Store',
+  'Nike', 'Adidas', 'International Store',
+]);
+
 /**
  * Check whether an extracted currency matches the expected currency for a country.
+ * Cross-border international marketplaces legitimately quote prices in USD.
  */
-function currencyMatchesCountry(currency, country) {
+function currencyMatchesCountry(currency, country, marketplace = '') {
   if (!currency || !country) return true;
+  const upperCur = currency.toUpperCase();
+  if (upperCur === 'USD' && CROSS_BORDER_USD_MARKETPLACES.has(marketplace)) {
+    return true;
+  }
   const expected = EXPECTED_CURRENCY_BY_COUNTRY[country];
   if (!expected) return true;
-  return currency.toUpperCase() === expected.toUpperCase();
+  return upperCur === expected.toUpperCase();
 }
 
 /**
@@ -72,7 +82,7 @@ function validateExtractedPrice({ price, currency, category, country, marketplac
   }
 
   const isStructured = ['jsonLD', 'meta'].includes(source);
-  if (currency && country && !isStructured && !currencyMatchesCountry(currency, country)) {
+  if (currency && country && !isStructured && !currencyMatchesCountry(currency, country, marketplace)) {
     issues.push('currency_country_mismatch');
   }
 

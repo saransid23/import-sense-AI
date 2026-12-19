@@ -103,10 +103,10 @@
 /* ─── Pulse Glow ───────────────────────────────────────────── */
 @keyframes pulse-glow {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    box-shadow: 0 0 12px 2px rgba(16, 185, 129, 0.35), 0 0 0 0 rgba(16, 185, 129, 0.55);
   }
   50% {
-    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.2);
+    box-shadow: 0 0 28px 6px rgba(16, 185, 129, 0.7), 0 0 0 14px rgba(16, 185, 129, 0);
   }
 }
 
@@ -304,4 +304,157 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(16, 185, 129, 0.6);
+}
+
+/* ─── Emerald Launcher Animation Variants ──────────────────── */
+@keyframes emerald-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes emerald-orbit-reverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes emerald-gem-breathe {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.8)); }
+  50% { transform: scale(1.08); filter: drop-shadow(0 0 18px rgba(52, 211, 153, 1)); }
+}
+
+@keyframes emerald-holo-spin {
+  0% { transform: rotate(0deg); filter: hue-rotate(0deg) brightness(1.1); }
+  50% { transform: rotate(180deg); filter: hue-rotate(45deg) brightness(1.3); }
+  100% { transform: rotate(360deg); filter: hue-rotate(0deg) brightness(1.1); }
+}
+
+@keyframes emerald-scan-sweep {
+  0% { transform: translateX(-140%) skewX(-22deg); opacity: 0; }
+  30% { opacity: 0.85; }
+  70% { opacity: 0.85; }
+  100% { transform: translateX(160%) skewX(-22deg); opacity: 0; }
+}
+
+@keyframes emerald-ripple {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+
+@keyframes emerald-float-3d {
+  0%, 100% {
+    transform: translateY(1px) rotateY(0deg) rotateZ(0deg) scale(1);
+    filter: drop-shadow(0 4px 8px rgba(16, 185, 129, 0.75));
+  }
+  25% {
+    transform: translateY(-4px) rotateY(22deg) rotateZ(4deg) scale(1.06);
+    filter: drop-shadow(0 8px 14px rgba(52, 211, 153, 0.95));
+  }
+  50% {
+    transform: translateY(-6px) rotateY(0deg) rotateZ(0deg) scale(1.09);
+    filter: drop-shadow(0 10px 18px rgba(110, 231, 183, 1));
+  }
+  75% {
+    transform: translateY(-4px) rotateY(-22deg) rotateZ(-4deg) scale(1.06);
+    filter: drop-shadow(0 8px 14px rgba(52, 211, 153, 0.95));
+  }
+}
+
+@keyframes emerald-core-pulse {
+  0%, 100% {
+    transform: scale(0.96) rotate(-3deg);
+    filter: drop-shadow(0 0 10px rgba(16, 185, 129, 0.9));
+  }
+  50% {
+    transform: scale(1.12) rotate(3deg);
+    filter: drop-shadow(0 0 22px rgba(6, 182, 212, 1));
+  }
+}
+
+@keyframes emerald-core-bg {
+  0%, 100% { transform: scale(0.85); opacity: 0.55; }
+  50% { transform: scale(1.15); opacity: 0.95; }
+}
+
+.emerald-gem-breathe {
+  animation: emerald-gem-breathe 2s ease-in-out infinite;
+}
+
+.emerald-orbit-ring {
+  animation: emerald-orbit 3.2s linear infinite;
+}
+
+.emerald-orbit-ring-reverse {
+  animation: emerald-orbit-reverse 4.5s linear infinite;
+}
+
+.emerald-holo-ring {
+  background: conic-gradient(
+    from 0deg,
+    #10b981,
+    #06b6d4,
+    #a7f3d0,
+    #34d399,
+    #22d3ee,
+    #10b981
+  );
+  animation: emerald-holo-spin 3s linear infinite;
+}
+
+.emerald-scan-beam {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(167, 243, 208, 0.75) 50%,
+    transparent 100%
+  );
+  animation: emerald-scan-sweep 2.2s ease-in-out infinite;
+}
+
+.emerald-ripple-wave {
+  animation: emerald-ripple 2s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+}
+
+.emerald-ripple-wave-delay {
+  animation: emerald-ripple 2s cubic-bezier(0.2, 0.8, 0.4, 1) 1s infinite;
+}
+
+.emerald-float-3d-gem {
+  transform-style: preserve-3d;
+  animation: emerald-float-3d 3s ease-in-out infinite;
+}
+
+.emerald-core-img {
+  animation: emerald-core-pulse 1.6s ease-in-out infinite;
+}
+
+.emerald-core-aura {
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.85) 0%, rgba(6, 182, 212, 0.4) 45%, transparent 72%);
+  animation: emerald-core-bg 1.6s ease-in-out infinite;
+}
+
+.emerald-anim-paused,
+.emerald-anim-paused * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-glow,
+  .emerald-gem-breathe,
+  .emerald-orbit-ring,
+  .emerald-orbit-ring-reverse,
+  .emerald-holo-ring,
+  .emerald-scan-beam,
+  .emerald-ripple-wave,
+  .emerald-ripple-wave-delay,
+  .emerald-float-3d-gem,
+  .emerald-core-img,
+  .emerald-core-aura {
+    animation: none !important;
+  }
 }

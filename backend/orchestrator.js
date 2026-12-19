@@ -26,10 +26,26 @@ const recommendationAgent = require('./agents/recommendationAgent');
  * @param {string} url - Product URL
  * @param {object} overrides - Optional user overrides { price, currency, category, name }
  */
-async function orchestrate(url, overrides = {}, onAgentUpdate = null) {
+function hasCompleteManualInputs(overrides = {}) {
+    const price = Number(overrides.price);
+    const name = typeof overrides.name === 'string' ? overrides.name.trim() : '';
+    const currency = typeof overrides.currency === 'string' ? overrides.currency.trim() : '';
+    const marketplace = typeof overrides.marketplace === 'string' ? overrides.marketplace.trim() : '';
+    return (
+        Number.isFinite(price) &&
+        price > 0 &&
+        name.length >= 3 &&
+        name.toLowerCase() !== 'international product' &&
+        /^[A-Z]{3}$/i.test(currency) &&
+        marketplace.length >= 2
+    );
+}
+
+async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {}) {
     const pipeline = [];
     const startTime = Date.now();
     const agentStatus = [];
+    const runProductAgent = deps.productAgent || productAgent;
 
     console.log('\n========================================');
     console.log('[Orchestrator] Starting 7-Agent Live Intelligence Pipeline');
@@ -53,17 +69,54 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null) {
     // ── AGENT 1: Product Agent ──
     console.log('[Orchestrator] → Agent 1: ProductAgent');
     notifyAgentStart('ProductAgent');
-    const productResult = await productAgent(url);
+    let productResult;
+    if (hasCompleteManualInputs(overrides)) {
+        const manualMarketplace = overrides.marketplace.trim();
+        const detectedCountry = productAgent._internal?.detectCountry
+            ? productAgent._internal.detectCountry(manualMarketplace, url)
+            : 'US';
+        const manualName = overrides.name.trim();
+        console.log('[Orchestrator] ✓ Using validated manual product input (skipping re-scrape)');
+        productResult = {
+            agent: 'ProductAgent',
+            success: true,
+            data: {
+                name: manualName,
+                price: Number(overrides.price),
+                currency: overrides.currency.trim().toUpperCase(),
+                category: overrides.category || 'Other',
+                country: detectedCountry,
+                marketplace: manualMarketplace,
+                imageUrl: null,
+                originalUrl: url,
+                shippingPrice: null,
+                priceExtracted: false,
+                scrapeStatus: 'manual_input',
+                identity: {
+                    brand: null,
+                    model: null,
+                    storage: null,
+                    color: null,
+                    sku: null,
+                    fullIdentity: manualName,
+                    identityConfidence: 'high',
+                },
+            },
+        };
+    } else {
+        productResult = await runProductAgent(url);
+    }
     pipeline.push(productResult);
     trackAgent('ProductAgent', productResult.success);
     if (!productResult.success) {
         return { success: false, error: 'Product extraction failed', pipeline };
     }
 
-    let { name, price, currency, category, country, marketplace, imageUrl, identity } = productResult.data;
+    let { name, price, currency, category, country, marketplace, imageUrl, identity, scrapeStatus } = productResult.data;
     if (overrides.price) price = parseFloat(overrides.price);
     if (overrides.currency) currency = overrides.currency;
     if (overrides.category) category = overrides.category;
+    if (overrides.marketplace) marketplace = overrides.marketplace;
     if (overrides.name) { name = overrides.name; if (identity) identity.fullIdentity = overrides.name; }
 
     // Need price to continue
@@ -73,7 +126,7 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null) {
             success: false,
             needsManualInput: true,
             error: 'Could not extract price from this product page. Please provide the price manually.',
-            partialData: { name, category, country, marketplace, currency, identity },
+            partialData: { name, category, country, marketplace, currency, identity, scrapeStatus },
             analysisTime: `${elapsed}ms`,
             agentPipeline: pipeline.map(r => ({ agent: r.agent, success: r.success })),
         };

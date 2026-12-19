@@ -24,7 +24,7 @@ DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
 FALLBACK_OLLAMA_MODEL = "mistral:latest"
 OLLAMA_NUM_CTX = 1536
-OLLAMA_NUM_PREDICT = 200
+OLLAMA_NUM_PREDICT = 350
 
 _http_client: Optional[httpx.AsyncClient] = None
 
@@ -80,19 +80,14 @@ async def warmup_ollama() -> None:
 
 
 def _clean_plain_text(text: str) -> str:
-    """Strip stray markdown formatting so the chat UI always renders clean plain text."""
-    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-    text = re.sub(r"__(.+?)__", r"\1", text)
-    text = re.sub(r"`([^`]+)`", r"\1", text)
-    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)
-    text = re.sub(r"(?m)^\s*[-*•]\s+", "", text)
+    """Normalize excessive blank lines while preserving valid Markdown formatting."""
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
 def _clean_stream_chunk(chunk: str) -> str:
-    """Strip inline markdown markers from a streamed token without delaying output."""
-    return chunk.replace("**", "").replace("__", "").replace("`", "")
+    """Pass streamed Markdown tokens through directly."""
+    return chunk
 
 
 _GLOSSARY_KEYWORDS: Dict[str, tuple[str, ...]] = {
@@ -165,9 +160,9 @@ def _ollama_payload(model_name: str, messages: List[Dict[str, str]], stream: boo
         "options": {
             "num_ctx": OLLAMA_NUM_CTX,
             "num_predict": OLLAMA_NUM_PREDICT,
-            "temperature": 0.25,
+            "temperature": 0.35,
             "top_p": 0.9,
-            "repeat_penalty": 1.1,
+            "repeat_penalty": 1.15,
         },
     }
 
@@ -633,14 +628,20 @@ def _build_prompt_and_sources(question: str, analysis_context: Dict[str, Any]) -
     glossary_section = _select_relevant_glossary(question)
 
     system_prompt = (
-        "You are Emerald, an Indian import compliance and customs tariff assistant.\n"
-        "RULES: Plain text only (no markdown, **, *, #, `, or numbered/bullet lists). "
-        "Be brief (2-4 sentences) and lead with the direct answer. "
-        "Use only the context/glossary below; never invent prices or duty rates. "
-        "Compare Amazon India, Flipkart, and Total Landed only when prices exist; for unchecked sites (e.g. eBay), say you only checked Amazon India and Flipkart. "
-        "Format currency in whole rupees (₹20,990) and duties as percentages (BCD 10%).\n\n"
+        "You are Emerald, a friendly, sharp Indian import and customs advisor.\n"
+        "HOW TO ANSWER:\n"
+        "- Answer the user's exact question directly in your very first sentence.\n"
+        "- Write in simple, natural, beginner-friendly English — never sound robotic or overly formal.\n"
+        "- For simple questions, reply in 1-3 clear sentences without forcing headings or bullet points.\n"
+        "- For complex explanations, steps, or comparisons, use **bold** for key terms/amounts, short bullet or numbered lists, a Markdown table when comparing options, or fenced code blocks for code.\n"
+        "- Include a quick concrete example using the current product's numbers when it helps clarify.\n"
+        "- NEVER repeat the same facts in multiple sections, NEVER add generic intros/conclusions, and NEVER use internal labels like 'Import Analysis Context', 'Context', 'Relevant Glossary', or 'Verdict' as headings.\n"
+        "ACCURACY:\n"
+        "- Rely strictly on the data below; never invent prices, duty rates, or rules. If data is missing, say so plainly.\n"
+        "- Only compare Amazon India, Flipkart, and Total Landed when prices exist; for unchecked sites (e.g. eBay), say you only checked Amazon India and Flipkart.\n"
+        "- Format currency in whole rupees (₹20,990) and duties as percentages (BCD 10%).\n\n"
         f"{glossary_section}"
-        f"CONTEXT:\n{compact_context}"
+        f"CURRENT DATA:\n{compact_context}"
         f"{kb_text}"
     )
     return system_prompt, sources_used

@@ -9,6 +9,80 @@ const axios = require('axios');
 const orchestrate = require('../orchestrator');
 const demoProducts = require('../data/demoProducts');
 
+const PLACEHOLDER_PRODUCT_NAMES = new Set([
+    'international product',
+    'unknown product',
+    'product',
+]);
+
+function isValidHttpUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    try {
+        const parsed = new URL(url.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Validate and normalize optional manual override fields.
+ * Returns { valid, errors, overrides }.
+ */
+function validateManualOverrides(url, raw = {}) {
+    const errors = [];
+    const overrides = {};
+    const hasAnyOverride = ['price', 'currency', 'category', 'name', 'marketplace'].some(
+        (k) => raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== ''
+    );
+
+    if (hasAnyOverride && !isValidHttpUrl(url)) {
+        errors.push('Please provide a valid HTTP or HTTPS product URL');
+    }
+
+    if (raw.price !== undefined && raw.price !== null && String(raw.price).trim() !== '') {
+        const parsedPrice = Number(raw.price);
+        if (!Number.isFinite(parsedPrice) || parsedPrice <= 0 || parsedPrice >= 100000000) {
+            errors.push('Price must be a valid number greater than 0');
+        } else {
+            overrides.price = parsedPrice;
+        }
+    }
+
+    if (raw.currency !== undefined && raw.currency !== null && String(raw.currency).trim() !== '') {
+        const cur = String(raw.currency).trim().toUpperCase();
+        if (!/^[A-Z]{3}$/.test(cur)) {
+            errors.push('Currency must be a valid 3-letter ISO code');
+        } else {
+            overrides.currency = cur;
+        }
+    }
+
+    if (raw.name !== undefined && raw.name !== null && String(raw.name).trim() !== '') {
+        const cleanName = String(raw.name).trim();
+        if (cleanName.length < 3 || cleanName.length > 200 || PLACEHOLDER_PRODUCT_NAMES.has(cleanName.toLowerCase())) {
+            errors.push('Please enter a valid product name (at least 3 characters, not a generic placeholder)');
+        } else {
+            overrides.name = cleanName;
+        }
+    }
+
+    if (raw.marketplace !== undefined && raw.marketplace !== null && String(raw.marketplace).trim() !== '') {
+        const cleanMarketplace = String(raw.marketplace).trim();
+        if (cleanMarketplace.length < 2 || cleanMarketplace.length > 80) {
+            errors.push('Please select a valid marketplace');
+        } else {
+            overrides.marketplace = cleanMarketplace;
+        }
+    }
+
+    if (raw.category !== undefined && raw.category !== null && String(raw.category).trim() !== '') {
+        overrides.category = String(raw.category).trim();
+    }
+
+    return { valid: errors.length === 0, errors, overrides };
+}
+
 /**
  * POST /api/analyze
  * Analyze a product URL and return full import intelligence
@@ -19,10 +93,11 @@ const demoProducts = require('../data/demoProducts');
  * - currency (optional): Manual currency override (e.g. "USD", "EUR")
  * - category (optional): Manual category override
  * - name (optional): Manual product name override
+ * - marketplace (optional): Manual marketplace override
  */
 router.post('/analyze', async (req, res) => {
     try {
-        const { url, price, currency, category, name } = req.body;
+        const { url, price, currency, category, name, marketplace } = req.body;
 
         if (!url || typeof url !== 'string' || url.trim().length === 0) {
             return res.status(400).json({
@@ -31,12 +106,16 @@ router.post('/analyze', async (req, res) => {
             });
         }
 
-        // Build overrides from user-provided fields
-        const overrides = {};
-        if (price) overrides.price = price;
-        if (currency) overrides.currency = currency;
-        if (category) overrides.category = category;
-        if (name) overrides.name = name;
+        const { valid, errors, overrides } = validateManualOverrides(url.trim(), {
+            price, currency, category, name, marketplace,
+        });
+        if (!valid) {
+            return res.status(400).json({
+                success: false,
+                error: errors[0],
+                errors,
+            });
+        }
 
         const result = await orchestrate(url.trim(), overrides);
         return res.json(result);
@@ -55,12 +134,23 @@ router.post('/analyze', async (req, res) => {
  * SSE endpoint for live product analysis updates
  */
 router.get('/analyze/stream', async (req, res) => {
-    const { url, price, currency, category, name } = req.query;
+    const { url, price, currency, category, name, marketplace } = req.query;
 
     if (!url || typeof url !== 'string' || url.trim().length === 0) {
         return res.status(400).json({
             success: false,
             error: 'Please provide a valid product URL',
+        });
+    }
+
+    const { valid, errors, overrides } = validateManualOverrides(url.trim(), {
+        price, currency, category, name, marketplace,
+    });
+    if (!valid) {
+        return res.status(400).json({
+            success: false,
+            error: errors[0],
+            errors,
         });
     }
 
@@ -73,12 +163,6 @@ router.get('/analyze/stream', async (req, res) => {
     req.on('close', () => {
         isClientConnected = false;
     });
-
-    const overrides = {};
-    if (price) overrides.price = price;
-    if (currency) overrides.currency = currency;
-    if (category) overrides.category = category;
-    if (name) overrides.name = name;
 
     const onAgentUpdate = (agentName, status, extra) => {
         if (!isClientConnected) return;
@@ -160,4 +244,5 @@ router.get('/health', (req, res) => {
     });
 });
 
+router.validateManualOverrides = validateManualOverrides;
 module.exports = router;

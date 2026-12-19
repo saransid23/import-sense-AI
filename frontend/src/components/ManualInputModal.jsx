@@ -5,6 +5,25 @@ const CATEGORIES = [
     'Beauty', 'Accessories', 'Sports', 'Books', 'Toys', 'Other',
 ];
 
+const MARKETPLACES = [
+    'Amazon US', 'Amazon UK', 'Amazon DE', 'Amazon CA', 'Amazon AU',
+    'eBay US', 'eBay UK', 'Walmart', 'AliExpress', 'Shein', 'iHerb',
+    'Temu', 'Alibaba', 'Best Buy', 'Apple Store', 'Samsung Store',
+    'International Store',
+];
+
+const PLACEHOLDER_NAMES = new Set(['international product', 'unknown product', 'product']);
+
+function isValidHttpUrl(value) {
+    if (!value || typeof value !== 'string') return false;
+    try {
+        const parsed = new URL(value.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
 const CURRENCIES = [
     { code: 'USD', label: 'USD — US Dollar', symbol: '$' },
     { code: 'EUR', label: 'EUR — Euro', symbol: '€' },
@@ -43,21 +62,64 @@ const CURRENCIES = [
 ];
 
 export default function ManualInputModal({ partialData, url, onSubmit, onCancel }) {
+    const initialName = partialData?.name && !PLACEHOLDER_NAMES.has(partialData.name.trim().toLowerCase())
+        ? partialData.name
+        : '';
+
     const [price, setPrice] = useState('');
     const [currency, setCurrency] = useState(partialData?.currency || 'USD');
     const [category, setCategory] = useState(partialData?.category || 'Electronics');
-    const [name, setName] = useState(partialData?.name || '');
+    const [name, setName] = useState(initialName);
+    const [marketplace, setMarketplace] = useState(partialData?.marketplace || 'International Store');
+    const [productUrl, setProductUrl] = useState(url || '');
+    const [validationError, setValidationError] = useState('');
+
+    const validateForm = () => {
+        const trimmedName = name.trim();
+        const trimmedUrl = productUrl.trim();
+        const parsedPrice = Number(price);
+
+        if (trimmedName.length < 3 || PLACEHOLDER_NAMES.has(trimmedName.toLowerCase())) {
+            return 'Please enter a real product name (at least 3 characters).';
+        }
+        if (!Number.isFinite(parsedPrice) || parsedPrice <= 0 || parsedPrice >= 100000000) {
+            return 'Please enter a valid price greater than 0.';
+        }
+        if (!/^[A-Z]{3}$/.test(currency)) {
+            return 'Please select a valid 3-letter currency.';
+        }
+        if (!marketplace || marketplace.trim().length < 2) {
+            return 'Please select a marketplace.';
+        }
+        if (!isValidHttpUrl(trimmedUrl)) {
+            return 'Please enter a valid HTTP or HTTPS product URL.';
+        }
+        return '';
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        if (!price || parseFloat(price) <= 0) return;
+        const err = validateForm();
+        if (err) {
+            setValidationError(err);
+            return;
+        }
+        setValidationError('');
         onSubmit({
-            price: parseFloat(price),
+            url: productUrl.trim(),
+            price: Number(price),
             currency,
             category,
-            name: name || undefined,
+            name: name.trim(),
+            marketplace,
         });
     };
+
+    const statusDescription = partialData?.scrapeStatus === 'blocked_or_captcha'
+        ? 'This site blocked automated access (CAPTCHA/403). Enter the product details manually below to continue.'
+        : partialData?.scrapeStatus === 'invalid_url'
+            ? 'The submitted URL could not be validated. Fix the URL and enter the product details below.'
+            : "We couldn't automatically extract the price from this page. Please provide the product details below for accurate analysis.";
 
     const inputClasses = "w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white font-semibold placeholder-white/50 outline-none focus:border-emerald-400 focus:bg-white/15 transition-all";
     const selectClasses = "w-full px-3 py-3 rounded-xl bg-white/10 border border-white/20 text-white font-semibold outline-none focus:border-emerald-400 transition-all cursor-pointer";
@@ -69,7 +131,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                 <div className="text-center mb-6">
                     <h2 className="text-2xl font-black text-white mb-2">Product Details Needed</h2>
                     <p className="text-sm text-white/90 leading-relaxed font-medium">
-                        We couldn't automatically extract the price from this page. Please provide the product details below for accurate analysis.
+                        {statusDescription}
                     </p>
                 </div>
 
@@ -78,9 +140,15 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                     <div className="mb-6 px-4 py-3 rounded-xl text-sm" style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)' }}>
                         <p className="text-emerald-300 font-bold mb-1">Auto-detected:</p>
                         <p className="text-white/90 font-medium">
-                            {partialData.name && <><span className="text-white font-bold">{partialData.name}</span> · </>}
+                            {initialName && <><span className="text-white font-bold">{initialName}</span> · </>}
                             {partialData.marketplace} · {partialData.country}
                         </p>
+                    </div>
+                )}
+
+                {validationError && (
+                    <div className="mb-4 px-4 py-2.5 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-200 text-xs font-semibold">
+                        {validationError}
                     </div>
                 )}
 
@@ -89,14 +157,15 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                     {/* Product Name */}
                     <div>
                         <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
-                            Product Name
+                            Product Name <span className="text-rose-400">*</span>
                         </label>
                         <input
                             id="manual-name"
                             type="text"
                             value={name}
-                            onChange={(e) => setName(e.target.value)}
+                            onChange={(e) => { setName(e.target.value); setValidationError(''); }}
                             placeholder="e.g. Apple AirPods Pro"
+                            required
                             className={inputClasses}
                         />
                     </div>
@@ -138,28 +207,58 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                         </div>
                     </div>
 
-                    {/* Category */}
-                    <div>
-                        <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
-                            Product Category
-                        </label>
-                        <select
-                            id="manual-category"
-                            value={category}
-                            onChange={(e) => setCategory(e.target.value)}
-                            className={selectClasses}
-                        >
-                            {CATEGORIES.map((cat) => (
-                                <option key={cat} value={cat} style={{ background: '#022c15', color: '#ffffff' }}>
-                                    {cat}
-                                </option>
-                            ))}
-                        </select>
+                    {/* Category + Marketplace Row */}
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
+                                Product Category
+                            </label>
+                            <select
+                                id="manual-category"
+                                value={category}
+                                onChange={(e) => setCategory(e.target.value)}
+                                className={selectClasses}
+                            >
+                                {CATEGORIES.map((cat) => (
+                                    <option key={cat} value={cat} style={{ background: '#022c15', color: '#ffffff' }}>
+                                        {cat}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
+                                Marketplace <span className="text-rose-400">*</span>
+                            </label>
+                            <select
+                                id="manual-marketplace"
+                                value={marketplace}
+                                onChange={(e) => { setMarketplace(e.target.value); setValidationError(''); }}
+                                className={selectClasses}
+                            >
+                                {MARKETPLACES.map((mp) => (
+                                    <option key={mp} value={mp} style={{ background: '#022c15', color: '#ffffff' }}>
+                                        {mp}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
                     </div>
 
-                    {/* URL Display */}
-                    <div className="px-3 py-2 rounded-lg text-xs text-white/80 font-medium truncate" style={{ background: 'rgba(255,255,255,0.06)' }}>
-                        {url}
+                    {/* Editable Product URL */}
+                    <div>
+                        <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
+                            Product URL <span className="text-rose-400">*</span>
+                        </label>
+                        <input
+                            id="manual-url"
+                            type="url"
+                            value={productUrl}
+                            onChange={(e) => { setProductUrl(e.target.value); setValidationError(''); }}
+                            placeholder="https://www.amazon.com/dp/..."
+                            required
+                            className={inputClasses}
+                        />
                     </div>
 
                     {/* Buttons */}
@@ -174,8 +273,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                         <button
                             id="manual-submit"
                             type="submit"
-                            disabled={!price || parseFloat(price) <= 0}
-                            className="flex-1 btn-gradient px-4 py-3 rounded-xl text-base font-extrabold disabled:opacity-40 disabled:cursor-not-allowed"
+                            className="flex-1 btn-gradient px-4 py-3 rounded-xl text-base font-extrabold cursor-pointer"
                         >
                             Analyze
                         </button>

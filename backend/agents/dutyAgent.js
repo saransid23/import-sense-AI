@@ -414,4 +414,5 @@ async function dutyAgent(priceInINR, category, productName = '') {
     };
 }
 
+dutyAgent.detectHSCode = detectHSCode;
 module.exports = dutyAgent;

@@ -90,10 +90,15 @@ function IntelligenceRing({ score, label, color }) {
 export default function ResultsDashboard({ data, onReset }) {
     const { product, importCosts, localPrices, risk, compliance, recommendation, qualityControl } = data;
     const recData = recommendation;
-    const scoreData = recData.importIntelligenceScore;
+    const scoreData = recData.dealScore || recData.importIntelligenceScore;
     const identity = product.identity;
     const isProhibited = compliance?.isProhibited || compliance?.isRestricted;
-    const isImportBetter = !isProhibited && recData.recommendation.toLowerCase().includes('import the');
+    const isComplianceUnverified =
+        compliance?.verificationStatus === 'INSUFFICIENT_EVIDENCE' ||
+        (compliance?.complianceLevel === 'SAFE' && compliance?.insufficientEvidence);
+    const hasLocalComparison = recData.hasLocalComparison !== false && !recData.recommendation.toLowerCase().includes('unavailable');
+    const isImportBetter = !isProhibited && hasLocalComparison && recData.recommendation.toLowerCase().includes('import the');
+    const isNeutralBanner = !isProhibited && !hasLocalComparison;
 
     return (
         <div className="min-h-screen px-2.5 sm:px-4 py-4 sm:py-6 max-w-6xl mx-auto w-full overflow-x-hidden">
@@ -117,11 +122,15 @@ export default function ResultsDashboard({ data, onReset }) {
                 style={{
                     background: isImportBetter
                         ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(6, 78, 59, 0.35) 100%)'
-                        : 'linear-gradient(135deg, rgba(239, 68, 68, 0.25) 0%, rgba(153, 27, 27, 0.4) 100%)',
-                    borderColor: isImportBetter ? 'rgba(16, 185, 129, 0.5)' : 'rgba(239, 68, 68, 0.5)',
+                        : isNeutralBanner
+                            ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.2) 0%, rgba(120, 53, 15, 0.35) 100%)'
+                            : 'linear-gradient(135deg, rgba(239, 68, 68, 0.25) 0%, rgba(153, 27, 27, 0.4) 100%)',
+                    borderColor: isImportBetter ? 'rgba(16, 185, 129, 0.5)' : isNeutralBanner ? 'rgba(245, 158, 11, 0.5)' : 'rgba(239, 68, 68, 0.5)',
                     boxShadow: isImportBetter
                         ? '0 0 25px rgba(16, 185, 129, 0.15)'
-                        : '0 0 25px rgba(239, 68, 68, 0.2)'
+                        : isNeutralBanner
+                            ? '0 0 25px rgba(245, 158, 11, 0.15)'
+                            : '0 0 25px rgba(239, 68, 68, 0.2)'
                 }}>
                 <div className="flex flex-col md:flex-row items-center gap-4 sm:gap-6">
                     <div className="flex-1 w-full text-center md:text-left">
@@ -131,10 +140,10 @@ export default function ResultsDashboard({ data, onReset }) {
                         <p className="text-white text-sm sm:text-base leading-relaxed font-medium">{recData.reason}</p>
                         <div className="mt-3 inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-black max-w-full break-words"
                             style={{
-                                background: isImportBetter ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)',
-                                color: isImportBetter ? '#a7f3d0' : '#fecaca',
-                                border: `1px solid ${isImportBetter ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`,
-                                textShadow: `0 0 10px ${isImportBetter ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`
+                                background: isImportBetter ? 'rgba(16, 185, 129, 0.25)' : isNeutralBanner ? 'rgba(245, 158, 11, 0.25)' : 'rgba(239, 68, 68, 0.25)',
+                                color: isImportBetter ? '#a7f3d0' : isNeutralBanner ? '#fef08a' : '#fecaca',
+                                border: `1px solid ${isImportBetter ? 'rgba(16, 185, 129, 0.4)' : isNeutralBanner ? 'rgba(245, 158, 11, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`,
+                                textShadow: `0 0 10px ${isImportBetter ? 'rgba(16, 185, 129, 0.4)' : isNeutralBanner ? 'rgba(245, 158, 11, 0.4)' : 'rgba(239, 68, 68, 0.4)'}`
                             }}>
                             {recData.savingsText}
                         </div>
@@ -295,8 +304,12 @@ export default function ResultsDashboard({ data, onReset }) {
                         {risk.importIntelligenceScore != null && (
                             <IntelligenceRing
                                 score={risk.importIntelligenceScore}
-                                label={risk.scoreLabel || 'Intelligence Score'}
-                                color={risk.scoreColor || '#10b981'}
+                                label={
+                                    isComplianceUnverified && risk.scoreLabel === 'Safe to Import'
+                                        ? 'Low Customs Risk (Unverified)'
+                                        : (risk.scoreLabel || 'Intelligence Score')
+                                }
+                                color={isComplianceUnverified && risk.scoreLabel === 'Safe to Import' ? '#f59e0b' : (risk.scoreColor || '#10b981')}
                             />
                         )}
                         <div>
@@ -306,6 +319,11 @@ export default function ResultsDashboard({ data, onReset }) {
                             <div className="text-xs text-white font-medium">
                                 Customs inspection: <span className="text-emerald-300 font-bold">{risk.customsInspectionChance}</span>
                             </div>
+                            {isComplianceUnverified && (
+                                <p className="text-[11px] text-amber-200/90 font-semibold mt-1">
+                                    Risk assessment only — does not confirm legal import eligibility.
+                                </p>
+                            )}
                         </div>
                     </div>
 
@@ -605,7 +623,7 @@ function LiveSourceRow({ label, connected, url }) {
     );
 }
 
-function EvidenceSnippetRow({ source, text, score, agent }) {
+function EvidenceSnippetRow({ source, text, score, agent, isProductSpecific }) {
     const [expanded, setExpanded] = useState(false);
     const scorePct = Math.round((score || 0) * 100);
     const isHigh = scorePct >= 80;
@@ -619,11 +637,22 @@ function EvidenceSnippetRow({ source, text, score, agent }) {
 
     return (
         <div className="p-2.5 rounded-lg text-xs space-y-1" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-bold text-white truncate max-w-[200px]" title={source}>{source || agent || 'Regulatory Source'}</span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ background: bg, color }}>
-                    {scorePct > 0 ? `${scorePct}% Match` : 'Rulebook Match'}
-                </span>
+                <div className="flex items-center gap-1.5">
+                    <span
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                        style={{
+                            background: isProductSpecific ? 'rgba(16,185,129,0.2)' : 'rgba(245,158,11,0.15)',
+                            color: isProductSpecific ? '#a7f3d0' : '#fef08a',
+                        }}
+                    >
+                        {isProductSpecific ? 'Product-Specific' : 'Generic Reference'}
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ background: bg, color }}>
+                        {scorePct > 0 ? `${scorePct}% Match` : 'Rulebook Match'}
+                    </span>
+                </div>
             </div>
             <p className="text-white/90 leading-relaxed font-medium">
                 "{displayText}"
@@ -747,16 +776,25 @@ function FeedbackWidget({ productName, complianceLevel }) {
 
 /* ─── Compliance Panel ───────────────────────────────────────── */
 function CompliancePanel({ compliance, productName }) {
-    const { complianceLevel, status, violations, warnings, referenceLinks, liveIntelligence, matchedSources } = compliance;
+    const { complianceLevel, verificationStatus, status, violations, warnings, referenceLinks, liveIntelligence, matchedSources } = compliance;
+    const isInsufficient = verificationStatus === 'INSUFFICIENT_EVIDENCE' || (complianceLevel === 'SAFE' && compliance.insufficientEvidence);
+    const displayBadge = isInsufficient ? 'INSUFFICIENT_EVIDENCE' : (verificationStatus || complianceLevel);
+    const displayLabel = isInsufficient
+        ? 'Unverified — Insufficient Evidence'
+        : (status?.label || 'Compliance Status');
+    const displayShortMsg = isInsufficient
+        ? (compliance.insufficientEvidenceNote || 'No product-specific regulatory evidence was found in retrieved government texts. Verify ITC-HS and BIS requirements manually before importing.')
+        : (status?.shortMsg || '');
 
     const levelStyles = {
         SAFE: { borderColor: 'rgba(16,185,129,0.4)', headerBg: 'rgba(16,185,129,0.1)', headerBorder: 'rgba(16,185,129,0.3)', accentColor: '#34d399', badgeBg: 'rgba(16,185,129,0.2)', badgeColor: '#a7f3d0' },
         MODERATE_RISK: { borderColor: 'rgba(245,158,11,0.4)', headerBg: 'rgba(245,158,11,0.1)', headerBorder: 'rgba(245,158,11,0.3)', accentColor: '#fcd34d', badgeBg: 'rgba(245,158,11,0.2)', badgeColor: '#fef08a' },
+        INSUFFICIENT_EVIDENCE: { borderColor: 'rgba(245,158,11,0.4)', headerBg: 'rgba(245,158,11,0.1)', headerBorder: 'rgba(245,158,11,0.3)', accentColor: '#fcd34d', badgeBg: 'rgba(245,158,11,0.2)', badgeColor: '#fef08a' },
         RESTRICTED: { borderColor: 'rgba(249,115,22,0.4)', headerBg: 'rgba(249,115,22,0.1)', headerBorder: 'rgba(249,115,22,0.3)', accentColor: '#fb923c', badgeBg: 'rgba(249,115,22,0.2)', badgeColor: '#ffedd5' },
         PROHIBITED: { borderColor: 'rgba(239,68,68,0.4)', headerBg: 'rgba(239,68,68,0.1)', headerBorder: 'rgba(239,68,68,0.3)', accentColor: '#f87171', badgeBg: 'rgba(239,68,68,0.2)', badgeColor: '#fecaca' },
     };
 
-    const style = levelStyles[complianceLevel] || levelStyles.SAFE;
+    const style = isInsufficient ? levelStyles.INSUFFICIENT_EVIDENCE : (levelStyles[complianceLevel] || levelStyles.SAFE);
     const allIssues = [...(violations || []), ...(warnings || [])];
 
     return (
@@ -768,7 +806,7 @@ function CompliancePanel({ compliance, productName }) {
                 </h3>
                 <span className="text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider"
                     style={{ background: style.badgeBg, color: style.badgeColor, border: `1px solid ${style.borderColor}` }}>
-                    {complianceLevel}
+                    {displayBadge}
                 </span>
             </div>
 
@@ -799,8 +837,8 @@ function CompliancePanel({ compliance, productName }) {
             <div className="flex items-start gap-4 mb-4 p-4 rounded-xl border-l-4"
                 style={{ background: style.headerBg, borderColor: style.accentColor, borderTop: `1px solid ${style.headerBorder}`, borderRight: `1px solid ${style.headerBorder}`, borderBottom: `1px solid ${style.headerBorder}` }}>
                 <div>
-                    <p className="font-extrabold text-white text-base mb-1">{status.label}</p>
-                    <p className="text-sm text-white/90 leading-relaxed font-medium">{status.shortMsg}</p>
+                    <p className="font-extrabold text-white text-base mb-1">{displayLabel}</p>
+                    <p className="text-sm text-white/90 leading-relaxed font-medium">{displayShortMsg}</p>
                 </div>
             </div>
 
@@ -833,11 +871,22 @@ function CompliancePanel({ compliance, productName }) {
                         </div>
                     )}
                 </div>
+            ) : isInsufficient ? (
+                <div className="flex items-center gap-3 text-sm text-amber-200 bg-amber-950/30 p-4 rounded-xl border border-amber-500/40">
+                    <div>
+                        <p className="font-extrabold text-white text-base">Unverified — Insufficient Evidence</p>
+                        <p className="text-white/90 text-xs font-semibold mt-0.5">
+                            {compliance.insufficientEvidenceNote || 'No product-specific restrictions found in retrieved regulatory texts; only generic/low-confidence references were available. Verify ITC-HS and BIS rules manually.'}
+                        </p>
+                    </div>
+                </div>
             ) : (
                 <div className="flex items-center gap-3 text-sm text-emerald-300 bg-emerald-950/40 p-4 rounded-xl border border-emerald-500/30">
                     <div>
                         <p className="font-extrabold text-white text-base">No import restrictions found</p>
-                        <p className="text-white/90 text-xs font-semibold mt-0.5">This product appears to be freely importable into India.</p>
+                        <p className="text-white/90 text-xs font-semibold mt-0.5">
+                            This product appears to be freely importable into India.
+                        </p>
                     </div>
                 </div>
             )}
@@ -875,7 +924,14 @@ function CompliancePanel({ compliance, productName }) {
                 {matchedSources && matchedSources.length > 0 ? (
                     <div className="space-y-2">
                         {matchedSources.map((item, idx) => (
-                            <EvidenceSnippetRow key={idx} source={item.source} text={item.text} score={item.similarity_score} agent={item.agent} />
+                            <EvidenceSnippetRow
+                                key={idx}
+                                source={item.source}
+                                text={item.text}
+                                score={item.similarity_score}
+                                agent={item.agent}
+                                isProductSpecific={Boolean(item.is_product_specific)}
+                            />
                         ))}
                     </div>
                 ) : (

@@ -63,6 +63,7 @@ class ClassifyRequest(BaseModel):
     product_name: str
     category: Optional[str] = ""
     description: Optional[str] = ""
+    hs_code: Optional[str] = ""
     agent: Optional[str] = "all"        # "all" or specific agent name
     force_refresh: Optional[bool] = False
 
@@ -109,6 +110,7 @@ async def classify_product(req: ClassifyRequest):
             product_name=req.product_name,
             category=req.category,
             description=req.description,
+            hs_code=req.hs_code or "",
             force_refresh=req.force_refresh,
         )
         for agent in target_agents
