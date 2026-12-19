@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 
 export default function EmeraldChat({ data }) {
-    const [isOpen, setIsOpen] = useState(false);
+    const [isOpen, setIsOpen] = useState(true);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(false);
@@ -56,15 +56,22 @@ export default function EmeraldChat({ data }) {
     // Formulate quick-reply chips based on analysis result
     const getQuickReplies = () => {
         const chips = [];
-        if (compliance?.complianceLevel !== 'SAFE') {
+        if (compliance?.complianceLevel && compliance.complianceLevel !== 'SAFE') {
             chips.push('Why is this restricted?');
         }
         if (risk?.importIntelligenceScore != null && risk.importIntelligenceScore < 60) {
             chips.push('Why is buying locally suggested?');
         }
-        chips.push('What do these numbers mean?');
-        chips.push('Explain the customs duty breakdown');
-        chips.push('What is CIF and BCD?');
+        if (data) {
+            chips.push('What do these numbers mean?');
+            chips.push('Explain the customs duty breakdown');
+            chips.push('What is CIF and BCD?');
+        } else {
+            chips.push('What is DGFT?');
+            chips.push('What is BCD and IGST?');
+            chips.push('How are customs duties calculated?');
+            chips.push('Can I import drones or electronics to India?');
+        }
         return chips.slice(0, 3);
     };
 
@@ -89,21 +96,21 @@ export default function EmeraldChat({ data }) {
 
         try {
             // Trim analysis data to necessary fields to keep payload light
-            const contextPayload = {
+            const contextPayload = data ? {
                 product: data.product,
                 compliance: data.compliance,
                 importCosts: data.importCosts,
                 risk: data.risk,
                 recommendation: data.recommendation,
                 localPrices: data.localPrices,
-            };
+            } : {};
 
             const historyPayload = updatedMessages.slice(-6).map((m) => ({
                 role: m.role,
                 content: m.content,
             }));
 
-            const response = await fetch('/api/chat', {
+            const response = await fetch('/api/chat/stream', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -113,21 +120,67 @@ export default function EmeraldChat({ data }) {
                 }),
             });
 
-            const resData = await response.json();
-
-            if (resData.llm_available === false) {
-                setLlmAvailable(false);
-            } else {
-                setLlmAvailable(true);
+            if (!response.ok || !response.body) {
+                throw new Error(`HTTP ${response.status}`);
             }
 
-            const assistantMsg = {
-                role: 'assistant',
-                content: resData.answer || resData.error || 'I could not generate an answer right now.',
-                sources: resData.sources_used || [],
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let streamedContent = '';
+            let messageCreated = false;
+
+            const upsertAssistantMessage = (content, sources = [], isFinal = false) => {
+                setMessages((prev) => {
+                    if (!messageCreated) {
+                        messageCreated = true;
+                        return [...prev, { role: 'assistant', content, sources }];
+                    }
+                    const next = [...prev];
+                    const last = next[next.length - 1];
+                    next[next.length - 1] = {
+                        ...last,
+                        content,
+                        sources: isFinal ? sources : (last.sources || []),
+                    };
+                    return next;
+                });
             };
 
-            setMessages((prev) => [...prev, assistantMsg]);
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, { stream: true });
+                const events = buffer.split('\n\n');
+                buffer = events.pop() || '';
+
+                for (const evt of events) {
+                    const line = evt.split('\n').find((l) => l.startsWith('data: '));
+                    if (!line) continue;
+                    try {
+                        const payload = JSON.parse(line.slice(6));
+                        if (payload.type === 'token' && payload.content) {
+                            streamedContent += payload.content;
+                            setLoading(false);
+                            upsertAssistantMessage(streamedContent, [], false);
+                        } else if (payload.type === 'done') {
+                            setLlmAvailable(payload.llm_available !== false);
+                            upsertAssistantMessage(
+                                streamedContent || 'I could not generate an answer right now.',
+                                payload.sources_used || [],
+                                true
+                            );
+                        }
+                    } catch {
+                        // Ignore malformed partial SSE frames
+                    }
+                }
+            }
+
+            if (!messageCreated) {
+                upsertAssistantMessage('I could not generate an answer right now.', [], true);
+            }
         } catch (err) {
             console.error('[Emerald Chat] Fetch error:', err);
             setMessages((prev) => [
@@ -215,7 +268,11 @@ export default function EmeraldChat({ data }) {
                         {/* Initial Greeting */}
                         <div className="glass-card p-3.5 rounded-2xl rounded-tl-none text-xs leading-relaxed text-white bg-emerald-950/40 border border-emerald-500/30 space-y-2">
                             <p className="font-semibold">
-                                👋 Ask me anything about the <span className="text-emerald-300 font-bold">{product?.name || 'this product'}</span> import — compliance, costs, tariffs, or site terms.
+                                👋 {product?.name ? (
+                                    <>Ask me anything about the <span className="text-emerald-300 font-bold">{product.name}</span> import — compliance, costs, tariffs, or site terms.</>
+                                ) : (
+                                    <>Hello! I am <span className="text-emerald-300 font-bold">Emerald</span>, your AI Import & Customs Intelligence Assistant. Ask me anything about Indian customs tariffs, DGFT policies, import duties, or paste a link to get started!</>
+                                )}
                             </p>
                             {quickReplies.length > 0 && messages.length === 0 && (
                                 <div className="pt-2 border-t border-white/10 space-y-1.5">

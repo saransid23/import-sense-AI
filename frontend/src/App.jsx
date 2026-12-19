@@ -4,6 +4,7 @@ import ResultsDashboard from './components/ResultsDashboard';
 import LoadingScreen from './components/LoadingScreen';
 import ManualInputModal from './components/ManualInputModal';
 import FaviconPreloader from './components/FaviconPreloader';
+import EmeraldChat from './components/EmeraldChat';
 
 function App() {
   const [isInitializing, setIsInitializing] = useState(true);
@@ -150,6 +151,7 @@ function App() {
       {!isInitializing && view === 'results' && analysisData && (
         <ResultsDashboard data={analysisData} onReset={handleReset} />
       )}
+      {!isInitializing && <EmeraldChat data={analysisData} />}
     </div>
   );
 }

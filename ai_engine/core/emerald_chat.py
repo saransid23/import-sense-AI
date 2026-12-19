@@ -6,37 +6,233 @@
 
 import os
 import json
-from typing import Optional, List, Dict, Any
+import re
+from pathlib import Path
+from typing import Optional, List, Dict, Any, AsyncIterator
+import httpx
 import structlog
 from dotenv import load_dotenv
 
 from core.site_knowledge import SITE_GLOSSARY
 from core.knowledge_base import get_knowledge_base
 
-load_dotenv()
+ROOT_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=ROOT_ENV_PATH)
 logger = structlog.get_logger(__name__)
 
-# Check for Google Generative AI SDK (google.genai & google.generativeai)
-import asyncio
-HAS_GEMINI_SDK = False
-genai_new = None
-genai_legacy = None
+DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
+FALLBACK_OLLAMA_MODEL = "mistral:latest"
+OLLAMA_NUM_CTX = 1536
+OLLAMA_NUM_PREDICT = 200
 
-try:
-    from google import genai as genai_new
-    HAS_GEMINI_SDK = True
-except ImportError:
-    pass
+_http_client: Optional[httpx.AsyncClient] = None
 
-try:
-    import google.generativeai as genai_legacy
-    HAS_GEMINI_SDK = True
-except ImportError:
-    pass
+
+def _get_ollama_config() -> tuple[str, list[str]]:
+    """Read Ollama base URL and primary/fallback models from environment."""
+    base_url = os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL).strip().rstrip("/")
+    primary_model = os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL).strip() or DEFAULT_OLLAMA_MODEL
+    models = [primary_model]
+    if FALLBACK_OLLAMA_MODEL not in models:
+        models.append(FALLBACK_OLLAMA_MODEL)
+    return base_url, models
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Return a shared persistent AsyncClient to reuse TCP connections to Ollama."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0))
+    return _http_client
+
+
+async def close_http_client() -> None:
+    """Close the shared Ollama HTTP client on application shutdown."""
+    global _http_client
+    if _http_client is not None and not _http_client.is_closed:
+        await _http_client.aclose()
+        _http_client = None
+
+
+async def warmup_ollama() -> None:
+    """Pre-load the configured Ollama model into memory at startup without generating tokens."""
+    base_url, models = _get_ollama_config()
+    client = _get_http_client()
+    for model_name in models:
+        try:
+            resp = await client.post(
+                f"{base_url}/api/chat",
+                json={
+                    "model": model_name,
+                    "messages": [],
+                    "keep_alive": "15m",
+                    "options": {"num_ctx": OLLAMA_NUM_CTX},
+                },
+                timeout=30.0,
+            )
+            if resp.status_code == 200:
+                logger.info("emerald.ollama_warmed", model=model_name)
+                return
+        except Exception as err:
+            logger.debug("emerald.ollama_warmup_skip", model=model_name, error=str(err))
+            return
+
+
+def _clean_plain_text(text: str) -> str:
+    """Strip stray markdown formatting so the chat UI always renders clean plain text."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    text = re.sub(r"__(.+?)__", r"\1", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)
+    text = re.sub(r"(?m)^\s*[-*•]\s+", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def _clean_stream_chunk(chunk: str) -> str:
+    """Strip inline markdown markers from a streamed token without delaying output."""
+    return chunk.replace("**", "").replace("__", "").replace("`", "")
+
+
+_GLOSSARY_KEYWORDS: Dict[str, tuple[str, ...]] = {
+    "CIF": ("cif", "shipping", "freight", "insurance", "assessable"),
+    "BCD": ("bcd", "basic customs", "customs duty", "duty", "tariff", "tax"),
+    "SWS": ("sws", "social welfare", "surcharge", "duty", "tax"),
+    "IGST": ("igst", "gst", "tax", "duty"),
+    "Total Landed Cost": ("landed", "total cost", "final price", "duty", "numbers mean"),
+    "HS Code": ("hs code", "hsn", "tariff", "chapter", "classification"),
+    "DGFT": ("dgft", "directorate", "foreign trade", "policy", "license", "restricted"),
+    "CBIC": ("cbic", "customs", "tariff", "duty"),
+    "ICEGATE": ("icegate", "bill of entry", "clearance", "portal"),
+    "WPC": ("wpc", "wireless", "bluetooth", "wifi", "radio", "eta", "drone"),
+    "BIS": ("bis", "certification", "battery", "electronics"),
+    "SAFE": ("safe", "legal", "allowed"),
+    "MODERATE_RISK": ("moderate", "moderate_risk", "check required"),
+    "RESTRICTED": ("restricted", "license", "banned"),
+    "PROHIBITED": ("prohibited", "banned", "illegal"),
+    "Import Intelligence Score": ("score", "intelligence score", "risk", "numbers mean", "rating"),
+    "Compliance Score": ("compliance score", "score", "risk", "numbers mean"),
+    "Country Origin Score": ("country", "origin", "score", "risk"),
+    "Product Category Score": ("category", "score", "risk"),
+    "Price Risk Score": ("price risk", "score", "risk", "scrutiny"),
+    "matchQuality": ("match", "amazon", "flipkart", "exact", "approximate"),
+    "matchScore": ("match", "score", "confidence"),
+    "How ImportSense Works": ("how", "work", "pipeline", "agent", "importSense"),
+}
+
+
+def _select_relevant_glossary(question: str, max_items: int = 4) -> str:
+    """Select only SITE_GLOSSARY entries relevant to the user's question to save prompt tokens."""
+    q_lower = question.lower()
+    selected: List[str] = []
+    for key, desc in SITE_GLOSSARY.items():
+        triggers = _GLOSSARY_KEYWORDS.get(key, (key.lower(),))
+        if key.lower() in q_lower or any(t in q_lower for t in triggers):
+            selected.append(f"{key}: {desc}")
+            if len(selected) >= max_items:
+                break
+    if not selected:
+        return ""
+    return "RELEVANT GLOSSARY:\n" + "\n".join(selected) + "\n\n"
+
+
+def _build_messages(
+    system_prompt: str,
+    history: List[Dict[str, Any]],
+    question: str,
+) -> List[Dict[str, str]]:
+    """Construct compact Ollama chat messages with capped history."""
+    messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    for msg in history[-4:]:
+        role = "user" if msg.get("role") == "user" else "assistant"
+        content = str(msg.get("content", "")).strip()
+        if content:
+            if len(content) > 350:
+                content = content[:350] + "..."
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": question})
+    return messages
+
+
+def _ollama_payload(model_name: str, messages: List[Dict[str, str]], stream: bool) -> Dict[str, Any]:
+    """Build tuned Ollama /api/chat payload."""
+    return {
+        "model": model_name,
+        "messages": messages,
+        "stream": stream,
+        "keep_alive": "15m",
+        "options": {
+            "num_ctx": OLLAMA_NUM_CTX,
+            "num_predict": OLLAMA_NUM_PREDICT,
+            "temperature": 0.25,
+            "top_p": 0.9,
+            "repeat_penalty": 1.1,
+        },
+    }
+
+
+async def _call_ollama(
+    system_prompt: str,
+    history: List[Dict[str, Any]],
+    question: str,
+) -> Optional[str]:
+    """Query the local Ollama /api/chat endpoint and return a cleaned plain-text reply, or None."""
+    base_url, models_to_try = _get_ollama_config()
+    messages = _build_messages(system_prompt, history, question)
+    client = _get_http_client()
+
+    try:
+        for model_name in models_to_try:
+            payload = _ollama_payload(model_name, messages, stream=False)
+            resp = await client.post(f"{base_url}/api/chat", json=payload)
+            if resp.status_code == 404:
+                logger.warning("emerald.ollama_model_missing", model=model_name)
+                continue
+            if resp.status_code != 200:
+                logger.warning(
+                    "emerald.ollama_http_error",
+                    status_code=resp.status_code,
+                    model=model_name,
+                    body=resp.text[:200],
+                )
+                return None
+            data = resp.json()
+            text = (data.get("message") or {}).get("content", "").strip()
+            if text:
+                logger.info("emerald.llm_success", provider="ollama", model=model_name)
+                return _clean_plain_text(text)
+        return None
+    except Exception as err:
+        logger.warning("emerald.ollama_unavailable", base_url=base_url, models=models_to_try, error=str(err))
+        return None
+
+
+def _to_inr_int(val: Any, default: int = 0) -> int:
+    """Round a numeric INR value to the nearest whole rupee instead of truncating."""
+    if val is None or val == "":
+        return default
+    try:
+        return int(round(float(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _get_duty_rates(costs: Dict[str, Any]) -> tuple[str, str]:
+    """Read BCD and IGST rate strings supporting both orchestrator and legacy field names."""
+    bcd_rate = costs.get("dutyRate") or costs.get("dutyRatePercent") or "N/A"
+    igst_rate = costs.get("igstRate") or costs.get("igstRatePercent") or "N/A"
+    return str(bcd_rate), str(igst_rate)
 
 
 def build_compact_context(ctx: Dict[str, Any]) -> str:
     """Build a tight, complete, structured text summary of the current analysis result."""
+    if not ctx or not ctx.get("product"):
+        return (
+            "No product analysis is currently loaded. "
+            "Answer general Indian import compliance, customs duty, or site glossary questions directly."
+        )
+
     product = ctx.get("product", {})
     compliance = ctx.get("compliance", {})
     costs = ctx.get("importCosts", {})
@@ -48,80 +244,53 @@ def build_compact_context(ctx: Dict[str, Any]) -> str:
     flipkart = local.get("flipkart", {})
 
     amazon_str = (
-        f"Available at ₹{int(amazon.get('price')):,} (Match: {amazon.get('matchStatus', 'found')})"
+        f"₹{_to_inr_int(amazon.get('price')):,} ({amazon.get('matchStatus', 'found')})"
         if (amazon.get("available") and amazon.get("price"))
-        else "NOT FOUND / NOT AVAILABLE"
+        else "Not found"
     )
     flipkart_str = (
-        f"Available at ₹{int(flipkart.get('price')):,} (Match: {flipkart.get('matchStatus', 'found')})"
+        f"₹{_to_inr_int(flipkart.get('price')):,} ({flipkart.get('matchStatus', 'found')})"
         if (flipkart.get("available") and flipkart.get("price"))
-        else "NOT FOUND / NOT AVAILABLE"
+        else "Not found"
     )
 
+    b_price = _to_inr_int(costs.get("basePrice", product.get("priceInINR", 0)))
+    ship = _to_inr_int(costs.get("shipping", 0))
+    bcd = _to_inr_int(costs.get("customsDuty", 0))
+    sws = _to_inr_int(costs.get("swsAmount", 0))
+    igst = _to_inr_int(costs.get("igst", 0))
+    landed = _to_inr_int(costs.get("totalLandedCost", 0))
+    bcd_rate, igst_rate = _get_duty_rates(costs)
+    best_local_val = local.get("bestPrice")
+    best_price_str = f"₹{_to_inr_int(best_local_val):,}" if best_local_val else "None"
+
     lines = [
-        f"PRODUCT: {product.get('name', 'Unknown Product')}",
-        f"Category: {product.get('category', 'N/A')} | Origin Country: {product.get('country', 'N/A')} | Source Marketplace: {product.get('marketplace', 'N/A')}",
-        f"Original Listed Price: {product.get('originalCurrency', '$')}{product.get('originalPrice', 0)} (Converted Base Price: ₹{int(costs.get('basePrice', product.get('priceInINR', 0))):,})",
-        "",
-        f"COMPLIANCE EVALUATION:",
-        f"  - Level: `{compliance.get('complianceLevel', 'SAFE')}`",
-        f"  - Summary: {compliance.get('status', {}).get('shortMsg', 'No restrictions found.')}",
+        f"Product: {product.get('name', 'Unknown')} | Category: {product.get('category', 'N/A')} | Origin: {product.get('country', 'N/A')} | Source: {product.get('marketplace', 'N/A')}",
+        f"Compliance: {compliance.get('complianceLevel', 'SAFE')} — {compliance.get('status', {}).get('shortMsg', 'No restrictions')}",
     ]
 
-    violations = compliance.get("violations", [])
-    if violations:
-        lines.append("  - Active Violations:")
-        for v in violations:
-            lines.append(f"    * [{v.get('title', 'Violation')}]: {v.get('message', v.get('description', ''))}")
+    for v in compliance.get("violations", []):
+        lines.append(f"Violation [{v.get('title', 'Violation')}]: {v.get('message', v.get('description', ''))}")
+    for w in compliance.get("warnings", []):
+        lines.append(f"Warning [{w.get('title', 'Warning')}]: {w.get('message', w.get('description', ''))}")
 
-    warnings = compliance.get("warnings", [])
-    if warnings:
-        lines.append("  - Active Warnings:")
-        for w in warnings:
-            lines.append(f"    * [{w.get('title', 'Warning')}]: {w.get('message', w.get('description', ''))}")
-
-    b_price = int(costs.get("basePrice", 0))
-    ship = int(costs.get("shipping", 0))
-    bcd = int(costs.get("customsDuty", 0))
-    sws = int(costs.get("swsAmount", 0))
-    igst = int(costs.get("igst", 0))
-    landed = int(costs.get("totalLandedCost", 0))
-
-    best_local_val = local.get('bestPrice')
-    best_price_str = f"₹{int(best_local_val):,}" if best_local_val else "None found"
-
+    sb = risk.get("scoreBreakdown", {})
     lines.extend([
-        "",
-        f"LANDED COST BREAKDOWN (IMPORT TO INDIA):",
-        f"  - Base Product Price: ₹{b_price:,}",
-        f"  - Freight & Shipping (CIF): ₹{ship:,}",
-        f"  - Basic Customs Duty (BCD): ₹{bcd:,} ({costs.get('dutyRatePercent', 'N/A')})",
-        f"  - Social Welfare Surcharge (SWS): ₹{sws:,} ({costs.get('social_welfare_surcharge', '10% of BCD')})",
-        f"  - Integrated GST (IGST): ₹{igst:,} ({costs.get('igstRatePercent', 'N/A')})",
-        f"  - TOTAL LANDED COST: ₹{landed:,}",
-        f"  - HS Code: {costs.get('HS_code', 'N/A')} ({costs.get('hsDescription', '')})",
-        "",
-        f"IMPORT INTELLIGENCE & RISK SCORE:",
-        f"  - Overall Score: {risk.get('importIntelligenceScore', 'N/A')}/100 ({risk.get('riskLevel', 'N/A')} Risk)",
-        f"  - Sub-scores: Compliance={risk.get('scoreBreakdown', {}).get('complianceScore', 'N/A')}, Category={risk.get('scoreBreakdown', {}).get('categoryRiskScore', 'N/A')}, Price={risk.get('scoreBreakdown', {}).get('priceRiskScore', 'N/A')}, Country={risk.get('scoreBreakdown', {}).get('countryOriginScore', 'N/A')}",
-        f"  - Risk Reason: {risk.get('explanation', 'N/A')}",
-        "",
-        f"INDIAN LOCAL MARKETPLACE PRICE COMPARISON:",
-        f"  - Match Quality: {local.get('matchQuality', 'N/A')}",
-        f"  - Best Local Price Found: {best_price_str}",
-        f"  - Amazon India: {amazon_str}",
-        f"  - Flipkart: {flipkart_str}",
-        "",
-        f"FINAL VERDICT & RECOMMENDATION:",
-        f"  - Action: {rec.get('recommendation', 'N/A')}",
-        f"  - Rationale: {rec.get('reason', 'N/A')}",
-        f"  - Savings Analysis: {rec.get('savingsText', 'N/A')}",
+        f"Import Costs: Base ₹{b_price:,}, Shipping ₹{ship:,}, BCD ₹{bcd:,} ({bcd_rate}), SWS ₹{sws:,}, IGST ₹{igst:,} ({igst_rate}), Total Landed ₹{landed:,} | HS: {costs.get('HS_code', 'N/A')}",
+        f"Risk Score: {risk.get('importIntelligenceScore', 'N/A')}/100 ({risk.get('riskLevel', 'N/A')}) [Compliance={sb.get('complianceScore', 'N/A')}, Category={sb.get('categoryRiskScore', 'N/A')}, Price={sb.get('priceRiskScore', 'N/A')}, Country={sb.get('countryOriginScore', 'N/A')}]",
+        f"Local Prices: Amazon India={amazon_str} | Flipkart={flipkart_str} | Best Local={best_price_str} | Match={local.get('matchQuality', 'N/A')}",
+        f"Verdict: {rec.get('recommendation', 'N/A')} — {rec.get('reason', '')} {rec.get('savingsText', '')}".strip(),
     ])
 
     return "\n".join(lines)
 
 
-def generate_templated_fallback(question: str, ctx: Dict[str, Any], history: List[Dict[str, Any]]) -> Dict[str, Any]:
+def generate_templated_fallback(
+    question: str,
+    ctx: Dict[str, Any],
+    history: List[Dict[str, Any]],
+    allow_generic_default: bool = True,
+) -> Optional[Dict[str, Any]]:
     """
     Grounded fallback engine used when no Gemini API key is configured.
     Performs specific intent recognition & mathematical reasoning over real analysis data.
@@ -138,16 +307,17 @@ def generate_templated_fallback(question: str, ctx: Dict[str, Any], history: Lis
     amazon = local.get("amazonIndia", {})
     flipkart = local.get("flipkart", {})
 
-    b_price = int(costs.get("basePrice", 0))
-    ship = int(costs.get("shipping", 0))
-    bcd = int(costs.get("customsDuty", 0))
-    sws = int(costs.get("swsAmount", 0))
-    igst = int(costs.get("igst", 0))
-    landed = int(costs.get("totalLandedCost", 0))
+    b_price = _to_inr_int(costs.get("basePrice", 0))
+    ship = _to_inr_int(costs.get("shipping", 0))
+    bcd = _to_inr_int(costs.get("customsDuty", 0))
+    sws = _to_inr_int(costs.get("swsAmount", 0))
+    igst = _to_inr_int(costs.get("igst", 0))
+    landed = _to_inr_int(costs.get("totalLandedCost", 0))
+    bcd_rate, igst_rate = _get_duty_rates(costs)
 
-    amazon_price = int(amazon.get("price")) if (amazon.get("available") and amazon.get("price")) else None
-    flipkart_price = int(flipkart.get("price")) if (flipkart.get("available") and flipkart.get("price")) else None
-    best_local = int(local.get("bestPrice")) if local.get("bestPrice") else None
+    amazon_price = _to_inr_int(amazon.get("price")) if (amazon.get("available") and amazon.get("price")) else None
+    flipkart_price = _to_inr_int(flipkart.get("price")) if (flipkart.get("available") and flipkart.get("price")) else None
+    best_local = _to_inr_int(local.get("bestPrice")) if local.get("bestPrice") else None
 
     sources_used = ["Import Analysis Context"]
 
@@ -208,6 +378,19 @@ def generate_templated_fallback(question: str, ctx: Dict[str, Any], history: Lis
                 "llm_available": False,
                 "out_of_scope": False,
             }
+
+    if not ctx or not ctx.get("product"):
+        if not allow_generic_default:
+            return None
+        return {
+            "answer": (
+                "No product analysis is loaded yet. Paste a product link or run an analysis first, "
+                "or ask me about Indian customs terms like DGFT, BCD, SWS, IGST, or CIF."
+            ),
+            "sources_used": ["Site Knowledge Base"],
+            "llm_available": False,
+            "out_of_scope": False,
+        }
 
     # 2. Risk factors & Intelligence Score questions
     if any(k in q_lower for k in ["risk factor", "risk score", "risk breakdown", "what are the risk", "what is the risk", "risk level", "intelligence score", "how risky"]):
@@ -340,7 +523,7 @@ def generate_templated_fallback(question: str, ctx: Dict[str, Any], history: Lis
             f"with Compliance {sb.get('complianceScore', 'N/A')}/100, Category Inspection {sb.get('categoryRiskScore', 'N/A')}/100, "
             f"Price Risk {sb.get('priceRiskScore', 'N/A')}/100, and Country Origin Risk {sb.get('countryOriginScore', 'N/A')}/100. "
             f"Total Landed Cost of ₹{landed:,} includes Base Price ₹{b_price:,}, Shipping ₹{ship:,}, "
-            f"BCD {costs.get('dutyRatePercent', 'N/A')} (₹{bcd:,}), SWS (₹{sws:,}), and IGST {costs.get('igstRatePercent', 'N/A')} (₹{igst:,})."
+            f"BCD {bcd_rate} (₹{bcd:,}), SWS (₹{sws:,}), and IGST {igst_rate} (₹{igst:,})."
         )
         return {"answer": answer, "sources_used": sources_used, "llm_available": False, "out_of_scope": False}
 
@@ -371,11 +554,14 @@ def generate_templated_fallback(question: str, ctx: Dict[str, Any], history: Lis
         sources_used.append("CBIC Tariff & Duty Engine")
         answer = (
             f"Here is the exact duty and tax breakdown for importing {product_name}: Base Price ₹{b_price:,}, "
-            f"Shipping ₹{ship:,}, Basic Customs Duty BCD {costs.get('dutyRatePercent', 'N/A')} (₹{bcd:,}), "
-            f"Social Welfare Surcharge SWS 10% (₹{sws:,}), Integrated GST IGST {costs.get('igstRatePercent', 'N/A')} (₹{igst:,}), "
+            f"Shipping ₹{ship:,}, Basic Customs Duty BCD {bcd_rate} (₹{bcd:,}), "
+            f"Social Welfare Surcharge SWS 10% (₹{sws:,}), Integrated GST IGST {igst_rate} (₹{igst:,}), "
             f"bringing Total Landed Cost to ₹{landed:,} under HS Code {costs.get('HS_code', 'N/A')}."
         )
         return {"answer": answer, "sources_used": sources_used, "llm_available": False, "out_of_scope": False}
+
+    if not allow_generic_default:
+        return None
 
     # 10. General default fallback (Direct concise answer, plain text, no generic bullet dumps)
     sources_used.append("ImportSense Context Engine")
@@ -388,32 +574,51 @@ def generate_templated_fallback(question: str, ctx: Dict[str, Any], history: Lis
     return {"answer": answer, "sources_used": sources_used, "llm_available": False, "out_of_scope": False}
 
 
-async def answer(question: str, analysis_context: Dict[str, Any], history: List[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """
-    Main Emerald Chat entry point.
-    Uses Google Gemini Flash if GEMINI_API_KEY is available,
-    otherwise falls back to the grounded deterministic reasoning engine.
-    """
-    if history is None:
-        history = []
+_REGULATORY_KEYWORDS = (
+    "dgft", "cbic", "icegate", "wpc", "bis", "fssai", "cdsco", "scomet",
+    "policy", "regulation", "rule", "license", "permit", "restricted",
+    "prohibited", "banned", "legal", "clearance", "document", "customs",
+)
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+_COMPLEX_QUERY_MARKERS = (
+    "why should", "should i", "how do i", "what documents", "explain why",
+    "compare with", "instead", "difference between", "pros and cons",
+)
 
-    # Check for missing, empty, or default placeholder API key
-    if not api_key or not HAS_GEMINI_SDK or api_key in ["your-key-here", "your_key_here", "your_gemini_api_key_here", "your_anthropic_api_key_here"]:
-        logger.info("emerald.basic_mode", reason="No valid GEMINI_API_KEY or SDK unavailable")
-        return generate_templated_fallback(question, analysis_context, history)
 
-    try:
-        compact_context = build_compact_context(analysis_context)
+def _try_instant_answer(
+    question: str,
+    analysis_context: Dict[str, Any],
+    history: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Return an instant grounded answer (<5ms) for clear single-intent queries."""
+    q_lower = question.lower().strip()
+    if len(q_lower) > 120 or any(m in q_lower for m in _COMPLEX_QUERY_MARKERS):
+        return None
 
-        sources_used = ["Import Analysis Context"]
-        kb_text = ""
+    res = generate_templated_fallback(
+        question,
+        analysis_context,
+        history,
+        allow_generic_default=False,
+    )
+    if res is not None:
+        res["llm_available"] = True
+        logger.info("emerald.fast_path_hit", sources=res.get("sources_used"))
+    return res
 
-        # Perform semantic retrieval for non-trivial questions
+
+def _build_prompt_and_sources(question: str, analysis_context: Dict[str, Any]) -> tuple[str, List[str]]:
+    """Build a compact, grounded system prompt and list of sources used."""
+    compact_context = build_compact_context(analysis_context)
+    sources_used = ["Import Analysis Context"]
+    kb_text = ""
+
+    q_lower = question.lower()
+    if any(kw in q_lower for kw in _REGULATORY_KEYWORDS):
         try:
             kb = get_knowledge_base("import_compliance")
-            matches = kb.search(question, top_k=3, min_score=0.25)
+            matches = kb.search(question, top_k=2, min_score=0.25)
             if matches:
                 kb_chunks = []
                 for m in matches:
@@ -421,98 +626,42 @@ async def answer(question: str, analysis_context: Dict[str, Any], history: List[
                     kb_chunks.append(f"[{src_name}]: {m.get('text', '')}")
                     if src_name not in sources_used:
                         sources_used.append(src_name)
-                kb_text = "\n\nRETRIEVED GOVERNMENT REGULATORY TEXTS:\n" + "\n".join(kb_chunks)
+                kb_text = "\n\nREGULATORY TEXTS:\n" + "\n".join(kb_chunks)
         except Exception as kb_err:
             logger.warning("emerald.kb_search_error", error=str(kb_err))
 
-        glossary_formatted = "\n".join([f"- {k}: {v}" for k, v in SITE_GLOSSARY.items()])
+    glossary_section = _select_relevant_glossary(question)
 
-        system_prompt = (
-            "You are Emerald, an expert AI import compliance & customs tariff colleague for India.\n"
-            "Your personality is direct, conversational, concise, professional, and knowledgeable.\n\n"
-            "SYSTEM INSTRUCTIONS & GROUNDED REASONING RULES:\n"
-            "1. PLAIN TEXT ONLY: Respond strictly in plain conversational text. Do NOT use markdown formatting — no asterisks (** or *), no markdown headers (#), no backticks (`), and no bullet symbols (- or •). Write naturally in plain English with standard punctuation.\n"
-            "2. DIRECT ANSWER FIRST: Lead with your actual direct answer in the very first sentence. Do not restate overview summaries unless requested.\n"
-            "3. GROUNDED DATA ONLY: Use strictly the provided Product Analysis Context, Local Marketplace Pricing, and Site Glossary below. Never invent duty rates or prices.\n"
-            "4. CHEAPEST / PLATFORM COMPARISON:\n"
-            "   When asked which platform or source is cheapest, or where to buy from, compare Amazon India (amazonIndia), Flipkart (flipkart), and the import option (totalLandedCost).\n"
-            "   Only include a source if it was actually found with a real price. State the cheapest option by name and price, note the runner-up, and state if a platform wasn't found.\n"
-            "5. MISSING DATA / UNCHECKED PLATFORMS:\n"
-            "   If asked about a marketplace not checked (e.g. eBay, AliExpress), state plainly: 'I only checked Amazon India and Flipkart for this analysis, so I don't have [Platform] data — you'd want to check that one manually.'\n"
-            "6. QUANTITY SCALING ('What if I bought 2?'):\n"
-            "   Compute or estimate scaled base prices and 2x/Nx total landed costs (including duties), and note customs scrutiny on bulk quantities.\n"
-            "7. SCORES & RISK FACTORS ('What is the risk factors?', 'What do these numbers mean?'):\n"
-            "   Explain the specific intelligence score breakdown (compliance, category, price, country) or actual compliance findings from context. Do NOT re-dump generic overviews.\n"
-            "8. GLOSSARY QUESTIONS ('What is DGFT?', 'What is BCD?'):\n"
-            "   Provide a clear plain text explanation of what the term stands for and its role in Indian import policy.\n"
-            "9. FORMATTING:\n"
-            "   Format duty percentages clearly (e.g. BCD 10%, IGST 18%). Format currency in whole rupees (e.g. ₹20,990). Never print internal signatures or engine names.\n\n"
-            "FEW-SHOT EXAMPLES:\n"
-            "Q: 'what is dgft'\n"
-            "A: 'DGFT stands for Directorate General of Foreign Trade — the Indian government body under the Ministry of Commerce and Industry that sets import and export policy, including which products are restricted, licensed, or freely importable. That is the live source I check for compliance verdicts on this site.'\n\n"
-            "Q: 'where can i get this the cheapest'\n"
-            "A: 'Amazon India has it for ₹20,990 — that is your cheapest option by a good margin, and ₹9,045 less than importing it yourself (₹30,035 landed). I could not find a matching listing on Flipkart to compare. Unless you have a specific reason to import — a variant or color not sold locally, for instance — buying from Amazon India is the clear move here.'\n\n"
-            "Q: 'what about eBay'\n"
-            "A: 'I only checked Amazon India and Flipkart for this analysis, so I do not have an eBay price to compare — you would want to check that one manually. Based on what I do have, Amazon India at ₹20,990 is your best confirmed option.'\n\n"
-            f"SITE GLOSSARY & APP TERMINOLOGY:\n{glossary_formatted}\n\n"
-            f"CURRENT PRODUCT ANALYSIS CONTEXT:\n{compact_context}"
-            f"{kb_text}"
-        )
+    system_prompt = (
+        "You are Emerald, an Indian import compliance and customs tariff assistant.\n"
+        "RULES: Plain text only (no markdown, **, *, #, `, or numbered/bullet lists). "
+        "Be brief (2-4 sentences) and lead with the direct answer. "
+        "Use only the context/glossary below; never invent prices or duty rates. "
+        "Compare Amazon India, Flipkart, and Total Landed only when prices exist; for unchecked sites (e.g. eBay), say you only checked Amazon India and Flipkart. "
+        "Format currency in whole rupees (₹20,990) and duties as percentages (BCD 10%).\n\n"
+        f"{glossary_section}"
+        f"CONTEXT:\n{compact_context}"
+        f"{kb_text}"
+    )
+    return system_prompt, sources_used
 
-        history_str = ""
-        if history:
-            history_lines = []
-            for msg in history[-6:]:
-                role = "User" if msg.get("role") == "user" else "Assistant"
-                history_lines.append(f"{role}: {msg.get('content', '')}")
-            history_str = "RECENT CONVERSATION HISTORY:\n" + "\n".join(history_lines) + "\n\n"
 
-        prompt_context = f"{history_str}USER QUESTION: {question}"
+async def answer(question: str, analysis_context: Dict[str, Any], history: List[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """
+    Main Emerald Chat entry point.
+    Uses local Ollama if available, otherwise falls back to the grounded
+    deterministic reasoning engine.
+    """
+    if history is None:
+        history = []
 
-        answer_text = None
+    try:
+        instant = _try_instant_answer(question, analysis_context, history)
+        if instant is not None:
+            return instant
 
-        # Attempt 1: Try new google.genai SDK
-        if genai_new is not None:
-            try:
-                client = genai_new.Client(api_key=api_key)
-                for m_name in ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]:
-                    try:
-                        res = client.models.generate_content(
-                            model=m_name,
-                            contents=prompt_context,
-                            config={"system_instruction": system_prompt, "max_output_tokens": 500}
-                        )
-                        if res and res.text:
-                            answer_text = res.text.strip()
-                            logger.info("emerald.llm_success", sdk="google.genai", model=m_name)
-                            break
-                    except Exception as err_m:
-                        logger.warning("emerald.genai_model_err", model=m_name, error=str(err_m))
-                        continue
-            except Exception as sdk_err:
-                logger.warning("emerald.genai_sdk_err", error=str(sdk_err))
-
-        # Attempt 2: Try legacy google.generativeai SDK if new SDK failed
-        if not answer_text and genai_legacy is not None:
-            try:
-                genai_legacy.configure(api_key=api_key)
-                for m_name in ["gemini-2.5-flash", "gemini-1.5-flash-latest"]:
-                    try:
-                        model = genai_legacy.GenerativeModel(
-                            model_name=m_name,
-                            system_instruction=system_prompt,
-                            generation_config={"max_output_tokens": 500}
-                        )
-                        response = model.generate_content(prompt_context)
-                        if response and response.text:
-                            answer_text = response.text.strip()
-                            logger.info("emerald.llm_success", sdk="google.generativeai", model=m_name)
-                            break
-                    except Exception as leg_err:
-                        logger.warning("emerald.legacy_model_err", model=m_name, error=str(leg_err))
-                        break
-            except Exception as leg_sdk_err:
-                logger.warning("emerald.legacy_sdk_err", error=str(leg_sdk_err))
+        system_prompt, sources_used = _build_prompt_and_sources(question, analysis_context)
+        answer_text = await _call_ollama(system_prompt, history, question)
 
         if answer_text:
             return {
@@ -521,15 +670,119 @@ async def answer(question: str, analysis_context: Dict[str, Any], history: List[
                 "llm_available": True,
                 "out_of_scope": False,
             }
-        else:
-            logger.info("emerald.llm_fallback_trigger", reason="LLM API call completed via Conversational Engine")
-            fallback_res = generate_templated_fallback(question, analysis_context, history)
-            fallback_res["llm_available"] = False
-            return fallback_res
+        logger.info("emerald.llm_fallback_trigger", reason="Ollama unavailable, using fallback")
+        fallback_res = generate_templated_fallback(question, analysis_context, history)
+        fallback_res["llm_available"] = False
+        return fallback_res
 
     except Exception as err:
         logger.error("emerald.llm_error", error=str(err))
         fallback_res = generate_templated_fallback(question, analysis_context, history)
         fallback_res["llm_available"] = False
         return fallback_res
+
+
+async def answer_stream(
+    question: str,
+    analysis_context: Dict[str, Any],
+    history: List[Dict[str, Any]] = None,
+) -> AsyncIterator[Dict[str, Any]]:
+    """
+    Streaming Emerald Chat generator.
+    Yields token events from Ollama and a final metadata event, falling back to
+    the deterministic engine if Ollama is unavailable.
+    """
+    if history is None:
+        history = []
+
+    try:
+        instant = _try_instant_answer(question, analysis_context, history)
+        if instant is not None:
+            yield {"type": "token", "content": instant.get("answer", "")}
+            yield {
+                "type": "done",
+                "sources_used": instant.get("sources_used", []),
+                "llm_available": True,
+                "out_of_scope": instant.get("out_of_scope", False),
+            }
+            return
+
+        system_prompt, sources_used = _build_prompt_and_sources(question, analysis_context)
+        base_url, models_to_try = _get_ollama_config()
+        messages = _build_messages(system_prompt, history, question)
+        client = _get_http_client()
+
+        for model_name in models_to_try:
+            payload = _ollama_payload(model_name, messages, stream=True)
+            emitted_any = False
+            try:
+                async with client.stream("POST", f"{base_url}/api/chat", json=payload) as resp:
+                    if resp.status_code == 404:
+                        logger.warning("emerald.ollama_model_missing", model=model_name)
+                        continue
+                    if resp.status_code != 200:
+                        logger.warning("emerald.ollama_http_error", status_code=resp.status_code, model=model_name)
+                        break
+
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            chunk_data = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = (chunk_data.get("message") or {}).get("content", "")
+                        if delta:
+                            cleaned = _clean_stream_chunk(delta)
+                            if cleaned:
+                                emitted_any = True
+                                yield {"type": "token", "content": cleaned}
+                        if chunk_data.get("done"):
+                            logger.info("emerald.llm_stream_success", provider="ollama", model=model_name)
+                            yield {
+                                "type": "done",
+                                "sources_used": sources_used,
+                                "llm_available": True,
+                                "out_of_scope": False,
+                            }
+                            return
+
+                if emitted_any:
+                    yield {
+                        "type": "done",
+                        "sources_used": sources_used,
+                        "llm_available": True,
+                        "out_of_scope": False,
+                    }
+                    return
+            except Exception as stream_err:
+                logger.warning("emerald.ollama_stream_error", model=model_name, error=str(stream_err))
+                if emitted_any:
+                    yield {
+                        "type": "done",
+                        "sources_used": sources_used,
+                        "llm_available": True,
+                        "out_of_scope": False,
+                    }
+                    return
+                break
+
+        fallback_res = generate_templated_fallback(question, analysis_context, history)
+        yield {"type": "token", "content": fallback_res.get("answer", "")}
+        yield {
+            "type": "done",
+            "sources_used": fallback_res.get("sources_used", []),
+            "llm_available": False,
+            "out_of_scope": fallback_res.get("out_of_scope", False),
+        }
+    except Exception as err:
+        logger.error("emerald.stream_error", error=str(err))
+        fallback_res = generate_templated_fallback(question, analysis_context, history)
+        yield {"type": "token", "content": fallback_res.get("answer", "")}
+        yield {
+            "type": "done",
+            "sources_used": fallback_res.get("sources_used", []),
+            "llm_available": False,
+            "out_of_scope": fallback_res.get("out_of_scope", False),
+        }
 
