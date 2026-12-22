@@ -28,6 +28,10 @@
     box-sizing: border-box;
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
   html, body, #root {
     max-width: 100vw;
     overflow-x: hidden;
@@ -35,14 +39,50 @@
 
   body {
     font-family: var(--font-sans);
-    background: linear-gradient(160deg, #021a0e 0%, #022c15 20%, #064e3b 50%, #10b981 85%, #d1fae5 100%);
-    background-attachment: fixed;
+    background-color: #021a0e;
     color: #ffffff;
     min-height: 100vh;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+}
+
+/* ─── Editorial & Brand Surfaces ───────────────────────────── */
+.hero-emerald-bg {
+  background:
+    radial-gradient(circle at 18% 15%, rgba(16, 185, 129, 0.22), transparent 45%),
+    radial-gradient(circle at 82% 20%, rgba(6, 182, 212, 0.14), transparent 40%),
+    linear-gradient(155deg, #021a0e 0%, #032816 52%, #064e3b 100%);
+  color: #ffffff;
+}
+
+.editorial-card {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 0;
+  box-shadow: 0 4px 16px rgba(2, 26, 14, 0.25);
+  color: #0f172a;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.editorial-card:hover {
+  border-color: #10b981;
+  box-shadow: 0 10px 28px rgba(2, 26, 14, 0.35);
+}
+
+.accordion-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.26s ease;
+}
+
+.accordion-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.accordion-inner {
+  overflow: hidden;
 }
 
 /* ─── Glass Card ───────────────────────────────────────────── */

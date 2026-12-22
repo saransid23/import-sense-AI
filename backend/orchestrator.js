@@ -72,10 +72,21 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {})
     let productResult;
     if (hasCompleteManualInputs(overrides)) {
         const manualMarketplace = overrides.marketplace.trim();
-        const detectedCountry = productAgent._internal?.detectCountry
-            ? productAgent._internal.detectCountry(manualMarketplace, url)
+        const internal = productAgent._internal || {};
+        const detectedCountry = internal.detectCountry
+            ? internal.detectCountry(manualMarketplace, url)
             : 'US';
         const manualName = overrides.name.trim();
+        const resolvedCategory = (overrides.category && overrides.category !== 'Other')
+            ? overrides.category
+            : (internal.detectCategory ? internal.detectCategory(url, manualName) : 'Other');
+        const extractedBrand = overrides.brand || (internal.extractBrand ? internal.extractBrand(manualName) : null);
+        const extractedModel = overrides.model || (internal.extractAppleModel ? internal.extractAppleModel(manualName) : null);
+        const extractedStorage = overrides.storage || (internal.extractStorage ? internal.extractStorage(manualName) : null);
+        const extractedColor = overrides.color || (internal.extractColor ? internal.extractColor(manualName) : null);
+        const fullIdentity = internal.buildFullIdentity
+            ? internal.buildFullIdentity(extractedBrand, extractedModel, extractedStorage, extractedColor, null, manualName)
+            : manualName;
         console.log('[Orchestrator] ✓ Using validated manual product input (skipping re-scrape)');
         productResult = {
             agent: 'ProductAgent',
@@ -84,7 +95,7 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {})
                 name: manualName,
                 price: Number(overrides.price),
                 currency: overrides.currency.trim().toUpperCase(),
-                category: overrides.category || 'Other',
+                category: resolvedCategory,
                 country: detectedCountry,
                 marketplace: manualMarketplace,
                 imageUrl: null,
@@ -93,13 +104,13 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {})
                 priceExtracted: false,
                 scrapeStatus: 'manual_input',
                 identity: {
-                    brand: null,
-                    model: null,
-                    storage: null,
-                    color: null,
+                    brand: extractedBrand,
+                    model: extractedModel,
+                    storage: extractedStorage,
+                    color: extractedColor,
                     sku: null,
-                    fullIdentity: manualName,
-                    identityConfidence: 'high',
+                    fullIdentity,
+                    identityConfidence: extractedBrand && extractedModel ? 'high' : 'medium',
                 },
             },
         };
@@ -115,7 +126,7 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {})
     let { name, price, currency, category, country, marketplace, imageUrl, identity, scrapeStatus } = productResult.data;
     if (overrides.price) price = parseFloat(overrides.price);
     if (overrides.currency) currency = overrides.currency;
-    if (overrides.category) category = overrides.category;
+    if (overrides.category && overrides.category !== 'Other') category = overrides.category;
     if (overrides.marketplace) marketplace = overrides.marketplace;
     if (overrides.name) { name = overrides.name; if (identity) identity.fullIdentity = overrides.name; }
 
@@ -164,9 +175,37 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {})
     // ── AGENT 4: Duty Agent (LIVE CBIC TARIFF) ──
     console.log('[Orchestrator] → Agent 4: DutyAgent (Live CBIC Tariff + HS Code)');
     notifyAgentStart('DutyAgent');
-    const dutyResult = await dutyAgent(priceInINR, category, name);
+    const validChannels = new Set(['personal_courier', 'personal_baggage', 'commercial']);
+    const resolvedChannel = overrides.importChannel ? String(overrides.importChannel).trim().toLowerCase() : null;
+    if (!resolvedChannel || !validChannels.has(resolvedChannel)) {
+        return {
+            success: false,
+            error: 'Explicit importChannel is required (personal_courier, personal_baggage, or commercial).',
+        };
+    }
+    const importChannelSource = 'explicit';
+    const billOfEntryDate = overrides.billOfEntryDate || new Date().toISOString().slice(0, 10);
+    const hasCbicOverride = Boolean(overrides.cbicExchangeRate || overrides.cbicExchangeRates);
+    const dutyOptions = {
+        importChannel: resolvedChannel,
+        importChannelSource,
+        billOfEntryDate,
+        originalPrice: price,
+        currency,
+        cbicExchangeRates: overrides.cbicExchangeRates || null,
+        exchangeRate: overrides.cbicExchangeRate != null ? Number(overrides.cbicExchangeRate) : exchangeRate,
+        exchangeRateSource: hasCbicOverride ? `CBIC Notified Rate (${billOfEntryDate})` : currencyResult.data.source,
+        isCbicNotifiedRate: hasCbicOverride || currency.toUpperCase() === 'INR',
+        allowNonCbicEstimate: !hasCbicOverride,
+        quantity: overrides.quantity || 1,
+        isGift: Boolean(overrides.isGift),
+    };
+    const dutyResult = await dutyAgent(priceInINR, category, name, dutyOptions);
     pipeline.push(dutyResult);
     trackAgent('DutyAgent', dutyResult.success, `HS: ${dutyResult.data?.HS_code}`);
+    if (!dutyResult.success) {
+        return { success: false, error: dutyResult.error || 'Duty calculation failed', pipeline };
+    }
     const { totalLandedCost, customsDuty, shippingCost, igst } = dutyResult.data;
 
     // ── AGENT 5: Risk Agent (COMPOSITE INTELLIGENCE SCORE) ──
@@ -251,6 +290,10 @@ async function orchestrate(url, overrides = {}, onAgentUpdate = null, deps = {})
             assessableValue: dutyResult.data.assessableValue,
             dutyDataSource: dutyResult.data.data_source,
             cbicLiveFetched: dutyResult.data.cbicLiveFetched,
+            importChannel: dutyResult.data.importChannel,
+            importChannelSource,
+            currencyConversion: dutyResult.data.currencyConversion,
+            dgftPolicy: dutyResult.data.dgftPolicy,
         },
         localPrices: {
             amazonIndia, flipkart,

@@ -48,7 +48,7 @@ export default function CostBreakdownChart({ breakdown }) {
             legend: {
                 position: 'bottom',
                 labels: {
-                    color: '#ffffff',
+                    color: '#334155',
                     padding: 14,
                     font: { size: 12, family: 'Inter', weight: 600 },
                     usePointStyle: true,

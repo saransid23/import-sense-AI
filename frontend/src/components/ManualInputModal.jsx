@@ -61,6 +61,12 @@ const CURRENCIES = [
     { code: 'INR', label: 'INR — Indian Rupee', symbol: '₹' },
 ];
 
+const IMPORT_CHANNELS = [
+    { value: 'personal_courier', label: 'Personal Courier / Post' },
+    { value: 'personal_baggage', label: 'Personal Baggage (Travel)' },
+    { value: 'commercial', label: 'Commercial Import' },
+];
+
 export default function ManualInputModal({ partialData, url, onSubmit, onCancel }) {
     const initialName = partialData?.name && !PLACEHOLDER_NAMES.has(partialData.name.trim().toLowerCase())
         ? partialData.name
@@ -71,6 +77,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
     const [category, setCategory] = useState(partialData?.category || 'Electronics');
     const [name, setName] = useState(initialName);
     const [marketplace, setMarketplace] = useState(partialData?.marketplace || 'International Store');
+    const [importChannel, setImportChannel] = useState(partialData?.importChannel || 'personal_courier');
     const [productUrl, setProductUrl] = useState(url || '');
     const [validationError, setValidationError] = useState('');
 
@@ -90,6 +97,9 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
         }
         if (!marketplace || marketplace.trim().length < 2) {
             return 'Please select a marketplace.';
+        }
+        if (!IMPORT_CHANNELS.some((ch) => ch.value === importChannel)) {
+            return 'Please select a valid import channel.';
         }
         if (!isValidHttpUrl(trimmedUrl)) {
             return 'Please enter a valid HTTP or HTTPS product URL.';
@@ -112,6 +122,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
             category,
             name: name.trim(),
             marketplace,
+            importChannel,
         });
     };
 
@@ -121,33 +132,36 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
             ? 'The submitted URL could not be validated. Fix the URL and enter the product details below.'
             : "We couldn't automatically extract the price from this page. Please provide the product details below for accurate analysis.";
 
-    const inputClasses = "w-full px-4 py-3 rounded-xl bg-white/10 border border-white/20 text-white font-semibold placeholder-white/50 outline-none focus:border-emerald-400 focus:bg-white/15 transition-all";
-    const selectClasses = "w-full px-3 py-3 rounded-xl bg-white/10 border border-white/20 text-white font-semibold outline-none focus:border-emerald-400 transition-all cursor-pointer";
+    const inputClasses = "w-full px-3.5 py-2.5 rounded-none bg-white border border-slate-300 text-slate-900 font-medium placeholder-slate-400 outline-none focus:border-[#10B981] focus:ring-2 focus:ring-emerald-500/20 transition-all text-sm";
+    const selectClasses = "w-full px-3 py-2.5 rounded-none bg-white border border-slate-300 text-slate-900 font-medium outline-none focus:border-[#10B981] focus:ring-2 focus:ring-emerald-500/20 transition-all cursor-pointer text-sm";
 
     return (
-        <div className="min-h-screen flex items-center justify-center px-4 py-12">
-            <div className="glass-card p-8 max-w-lg w-full animate-fade-in">
+        <div className="min-h-[75vh] flex items-center justify-center px-4 py-12 bg-[#021A0E]">
+            <div className="editorial-card p-6 sm:p-8 max-w-lg w-full animate-fade-in">
                 {/* Header */}
                 <div className="text-center mb-6">
-                    <h2 className="text-2xl font-black text-white mb-2">Product Details Needed</h2>
-                    <p className="text-sm text-white/90 leading-relaxed font-medium">
+                    <span className="inline-block text-[11px] font-extrabold uppercase tracking-wider text-[#F59E0B] bg-amber-50 border border-amber-200 px-3 py-1 rounded-none mb-2">
+                        Manual Verification Required
+                    </span>
+                    <h2 className="text-2xl font-black text-slate-900 mb-2">Product Details Needed</h2>
+                    <p className="text-sm text-slate-600 leading-relaxed">
                         {statusDescription}
                     </p>
                 </div>
 
                 {/* Detected info */}
                 {partialData && (
-                    <div className="mb-6 px-4 py-3 rounded-xl text-sm" style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)' }}>
-                        <p className="text-emerald-300 font-bold mb-1">Auto-detected:</p>
-                        <p className="text-white/90 font-medium">
-                            {initialName && <><span className="text-white font-bold">{initialName}</span> · </>}
+                    <div className="mb-5 px-4 py-3 rounded-none text-xs bg-emerald-50 border border-emerald-200">
+                        <p className="text-[#059669] font-bold mb-0.5">Auto-detected from URL:</p>
+                        <p className="text-slate-700 font-medium">
+                            {initialName && <><span className="text-slate-900 font-bold">{initialName}</span> · </>}
                             {partialData.marketplace} · {partialData.country}
                         </p>
                     </div>
                 )}
 
                 {validationError && (
-                    <div className="mb-4 px-4 py-2.5 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-200 text-xs font-semibold">
+                    <div className="mb-4 px-4 py-2.5 rounded-none bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
                         {validationError}
                     </div>
                 )}
@@ -156,8 +170,8 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                 <form onSubmit={handleSubmit} className="space-y-4" id="manual-input-form">
                     {/* Product Name */}
                     <div>
-                        <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
-                            Product Name <span className="text-rose-400">*</span>
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
+                            Product Name <span className="text-rose-500">*</span>
                         </label>
                         <input
                             id="manual-name"
@@ -173,8 +187,8 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                     {/* Price + Currency Row */}
                     <div className="grid grid-cols-5 gap-3">
                         <div className="col-span-3">
-                            <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
-                                Price <span className="text-rose-400">*</span>
+                            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
+                                Price <span className="text-rose-500">*</span>
                             </label>
                             <input
                                 id="manual-price"
@@ -189,7 +203,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                             />
                         </div>
                         <div className="col-span-2">
-                            <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
+                            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
                                 Currency
                             </label>
                             <select
@@ -199,7 +213,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                                 className={selectClasses}
                             >
                                 {CURRENCIES.map((c) => (
-                                    <option key={c.code} value={c.code} style={{ background: '#022c15', color: '#ffffff' }}>
+                                    <option key={c.code} value={c.code}>
                                         {c.code} ({c.symbol})
                                     </option>
                                 ))}
@@ -208,9 +222,9 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                     </div>
 
                     {/* Category + Marketplace Row */}
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
+                            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
                                 Product Category
                             </label>
                             <select
@@ -220,15 +234,15 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                                 className={selectClasses}
                             >
                                 {CATEGORIES.map((cat) => (
-                                    <option key={cat} value={cat} style={{ background: '#022c15', color: '#ffffff' }}>
+                                    <option key={cat} value={cat}>
                                         {cat}
                                     </option>
                                 ))}
                             </select>
                         </div>
                         <div>
-                            <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
-                                Marketplace <span className="text-rose-400">*</span>
+                            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
+                                Marketplace <span className="text-rose-500">*</span>
                             </label>
                             <select
                                 id="manual-marketplace"
@@ -237,7 +251,7 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                                 className={selectClasses}
                             >
                                 {MARKETPLACES.map((mp) => (
-                                    <option key={mp} value={mp} style={{ background: '#022c15', color: '#ffffff' }}>
+                                    <option key={mp} value={mp}>
                                         {mp}
                                     </option>
                                 ))}
@@ -245,10 +259,29 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                         </div>
                     </div>
 
+                    {/* Import Channel */}
+                    <div>
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
+                            Import Channel <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                            id="manual-import-channel"
+                            value={importChannel}
+                            onChange={(e) => { setImportChannel(e.target.value); setValidationError(''); }}
+                            className={selectClasses}
+                        >
+                            {IMPORT_CHANNELS.map((ch) => (
+                                <option key={ch.value} value={ch.value}>
+                                    {ch.label}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
                     {/* Editable Product URL */}
                     <div>
-                        <label className="text-xs font-bold text-white uppercase tracking-wider mb-1 block">
-                            Product URL <span className="text-rose-400">*</span>
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 block">
+                            Product URL <span className="text-rose-500">*</span>
                         </label>
                         <input
                             id="manual-url"
@@ -266,16 +299,16 @@ export default function ManualInputModal({ partialData, url, onSubmit, onCancel 
                         <button
                             type="button"
                             onClick={onCancel}
-                            className="flex-1 px-4 py-3 rounded-xl border border-white/20 text-white hover:text-emerald-300 hover:border-white/30 transition-all cursor-pointer font-bold"
+                            className="flex-1 px-4 py-3 rounded-none border border-slate-300 text-slate-700 hover:bg-slate-100 transition-all cursor-pointer font-bold text-sm"
                         >
                             Cancel
                         </button>
                         <button
                             id="manual-submit"
                             type="submit"
-                            className="flex-1 btn-gradient px-4 py-3 rounded-xl text-base font-extrabold cursor-pointer"
+                            className="btn-gradient flex-1 px-4 py-3 rounded-none text-sm cursor-pointer"
                         >
-                            Analyze
+                            Analyse Product
                         </button>
                     </div>
                 </form>

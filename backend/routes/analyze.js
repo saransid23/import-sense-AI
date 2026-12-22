@@ -15,6 +15,12 @@ const PLACEHOLDER_PRODUCT_NAMES = new Set([
     'product',
 ]);
 
+const VALID_IMPORT_CHANNELS = new Set([
+    'personal_courier',
+    'personal_baggage',
+    'commercial',
+]);
+
 function isValidHttpUrl(url) {
     if (!url || typeof url !== 'string') return false;
     try {
@@ -80,6 +86,17 @@ function validateManualOverrides(url, raw = {}) {
         overrides.category = String(raw.category).trim();
     }
 
+    if (raw.importChannel !== undefined && raw.importChannel !== null && String(raw.importChannel).trim() !== '') {
+        const channel = String(raw.importChannel).trim().toLowerCase();
+        if (!VALID_IMPORT_CHANNELS.has(channel)) {
+            errors.push('Import channel must be personal_courier, personal_baggage, or commercial');
+        } else {
+            overrides.importChannel = channel;
+        }
+    } else {
+        errors.push('Please select an import channel (personal_courier, personal_baggage, or commercial)');
+    }
+
     return { valid: errors.length === 0, errors, overrides };
 }
 
@@ -97,7 +114,7 @@ function validateManualOverrides(url, raw = {}) {
  */
 router.post('/analyze', async (req, res) => {
     try {
-        const { url, price, currency, category, name, marketplace } = req.body;
+        const { url, price, currency, category, name, marketplace, importChannel } = req.body;
 
         if (!url || typeof url !== 'string' || url.trim().length === 0) {
             return res.status(400).json({
@@ -107,7 +124,7 @@ router.post('/analyze', async (req, res) => {
         }
 
         const { valid, errors, overrides } = validateManualOverrides(url.trim(), {
-            price, currency, category, name, marketplace,
+            price, currency, category, name, marketplace, importChannel,
         });
         if (!valid) {
             return res.status(400).json({
@@ -134,7 +151,7 @@ router.post('/analyze', async (req, res) => {
  * SSE endpoint for live product analysis updates
  */
 router.get('/analyze/stream', async (req, res) => {
-    const { url, price, currency, category, name, marketplace } = req.query;
+    const { url, price, currency, category, name, marketplace, importChannel } = req.query;
 
     if (!url || typeof url !== 'string' || url.trim().length === 0) {
         return res.status(400).json({
@@ -144,7 +161,7 @@ router.get('/analyze/stream', async (req, res) => {
     }
 
     const { valid, errors, overrides } = validateManualOverrides(url.trim(), {
-        price, currency, category, name, marketplace,
+        price, currency, category, name, marketplace, importChannel,
     });
     if (!valid) {
         return res.status(400).json({

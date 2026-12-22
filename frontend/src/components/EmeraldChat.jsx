@@ -66,6 +66,16 @@ export default function EmeraldChat({ data }) {
         scrollToBottom();
     }, [messages, loading]);
 
+    // Allow external navigation / footer triggers to open Emerald Chat
+    useEffect(() => {
+        const onOpen = () => {
+            setIsOpen(true);
+            setShowNudge(false);
+        };
+        window.addEventListener('open-emerald-chat', onOpen);
+        return () => window.removeEventListener('open-emerald-chat', onOpen);
+    }, []);
+
     // Proactive Nudge on new result
     useEffect(() => {
         if (!data || !product?.name) return;

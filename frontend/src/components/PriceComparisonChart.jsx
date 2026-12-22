@@ -56,16 +56,16 @@ export default function PriceComparisonChart({ importCost, amazonPrice, flipkart
         },
         scales: {
             x: {
-                grid: { color: 'rgba(255,255,255,0.1)' },
+                grid: { color: 'rgba(15,23,42,0.08)' },
                 ticks: {
-                    color: '#ffffff',
+                    color: '#475569',
                     font: { family: 'Inter', weight: 600 },
                     callback: (val) => '₹' + val.toLocaleString('en-IN'),
                 },
             },
             y: {
                 grid: { display: false },
-                ticks: { color: '#ffffff', font: { family: 'Inter', weight: 700 } },
+                ticks: { color: '#0f172a', font: { family: 'Inter', weight: 700 } },
             },
         },
     };

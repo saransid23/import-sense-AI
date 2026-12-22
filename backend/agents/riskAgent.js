@@ -29,17 +29,17 @@ const COUNTRY_RISK = {
  * Score: 100 = lowest customs risk, 0 = highest customs risk
  */
 const CATEGORY_RISK = {
-    'Electronics': { score: 55, inspectionRate: '40-60%', reason: 'High-value electronics frequently inspected, BIS compliance checks required' },
-    'Health': { score: 30, inspectionRate: '70-90%', reason: 'Health products frequently flagged, may require FSSAI/CDSCO approval' },
-    'Supplements': { score: 30, inspectionRate: '70-90%', reason: 'Supplements frequently flagged by customs, FSSAI approval may be needed' },
-    'Clothing': { score: 75, inspectionRate: '5-15%', reason: 'Generally low inspection risk for personal quantities' },
-    'Footwear': { score: 72, inspectionRate: '10-20%', reason: 'Low inspection risk for personal use quantities' },
-    'Beauty': { score: 50, inspectionRate: '30-50%', reason: 'Cosmetics may face CDSCO/BIS compliance checks' },
-    'Accessories': { score: 60, inspectionRate: '20-35%', reason: 'Standard inspection rates for accessories' },
-    'Sports': { score: 65, inspectionRate: '15-25%', reason: 'Generally low risk unless premium value' },
-    'Books': { score: 95, inspectionRate: '<5%', reason: 'Books rarely inspected, minimal duty' },
-    'Toys': { score: 55, inspectionRate: '30-50%', reason: 'Toys require BIS safety certification for import' },
-    'Other': { score: 55, inspectionRate: '20-40%', reason: 'Standard customs processing applies' },
+    'Electronics': { score: 55, inspectionRate: 'Elevated (Heuristic)', reason: 'High-value electronics may require BIS compliance checks' },
+    'Health': { score: 30, inspectionRate: 'High (Heuristic)', reason: 'Health products may require FSSAI/CDSCO approval' },
+    'Supplements': { score: 30, inspectionRate: 'High (Heuristic)', reason: 'Supplements may require FSSAI approval' },
+    'Clothing': { score: 75, inspectionRate: 'Low (Heuristic)', reason: 'Generally low inspection scrutiny for personal quantities' },
+    'Footwear': { score: 72, inspectionRate: 'Low (Heuristic)', reason: 'Low inspection scrutiny for personal use quantities' },
+    'Beauty': { score: 50, inspectionRate: 'Moderate (Heuristic)', reason: 'Cosmetics may face CDSCO/BIS compliance checks' },
+    'Accessories': { score: 60, inspectionRate: 'Moderate (Heuristic)', reason: 'Standard heuristic review for accessories' },
+    'Sports': { score: 65, inspectionRate: 'Low (Heuristic)', reason: 'Generally low risk unless high commercial value' },
+    'Books': { score: 95, inspectionRate: 'Minimal (Heuristic)', reason: 'Printed books rarely face customs restrictions' },
+    'Toys': { score: 55, inspectionRate: 'Moderate (Heuristic)', reason: 'Toys require BIS safety certification for import' },
+    'Other': { score: 55, inspectionRate: 'Standard (Heuristic)', reason: 'Standard heuristic customs processing applies' },
 };
 
 /**
@@ -207,6 +207,8 @@ async function riskAgent(category, priceINR, country, complianceData = null) {
             estimatedDelivery: delivery,
             deliveryText: `${delivery.min}–${delivery.max} days`,
             customsInspectionChance: categoryData.inspectionRate,
+            assessmentBasis: 'heuristic_estimate_no_cbic_rms',
+            heuristicNotice: 'Qualitative heuristic risk assessment only — not derived from CBIC/ICEGATE RMS inspection data.',
 
             // New composite intelligence score
             importIntelligenceScore: intelligenceScore,

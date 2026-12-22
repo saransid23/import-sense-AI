@@ -223,8 +223,9 @@ async function priceComparisonAgent(productName, category, basePriceINR, identit
             amazonResult = {
                 price: amazonData.price,
                 available: true,
+                isDemoData: true,
                 marketplace: 'Amazon India',
-                title: amazonData.title,
+                title: `${amazonData.title} (Demo Data)`,
                 matchScore: amazonValidation.similarity,
                 matchStatus: 'exact_match',
                 url: `https://www.amazon.in/s?k=${encodeURIComponent(fullIdentity)}`,
@@ -232,6 +233,7 @@ async function priceComparisonAgent(productName, category, basePriceINR, identit
         } else {
             amazonResult = {
                 available: false,
+                isDemoData: true,
                 marketplace: 'Amazon India',
                 matchScore: amazonValidation.similarity,
                 matchStatus: 'no_exact_match',
@@ -245,8 +247,9 @@ async function priceComparisonAgent(productName, category, basePriceINR, identit
             flipkartResult = {
                 price: flipkartData.price,
                 available: true,
+                isDemoData: true,
                 marketplace: 'Flipkart',
-                title: flipkartData.title,
+                title: `${flipkartData.title} (Demo Data)`,
                 matchScore: flipkartValidation.similarity,
                 matchStatus: 'exact_match',
                 url: `https://www.flipkart.com/search?q=${encodeURIComponent(fullIdentity)}`,
@@ -254,6 +257,7 @@ async function priceComparisonAgent(productName, category, basePriceINR, identit
         } else {
             flipkartResult = {
                 available: false,
+                isDemoData: true,
                 marketplace: 'Flipkart',
                 matchScore: flipkartValidation.similarity,
                 matchStatus: 'no_exact_match',
@@ -262,42 +266,9 @@ async function priceComparisonAgent(productName, category, basePriceINR, identit
                 url: `https://www.flipkart.com/search?q=${encodeURIComponent(fullIdentity)}`,
             };
         }
-
-    } else if (basePriceINR && basePriceINR > 0) {
-        // ── Simulated prices for non-demo products ──
-        const multipliers = INDIA_PRICE_MULTIPLIERS[category] || INDIA_PRICE_MULTIPLIERS.Other;
-
-        const amazonPrice = simulatePrice(basePriceINR, multipliers.amazonMin, multipliers.amazonMax, productName + '_amazon');
-        const flipkartPrice = simulatePrice(basePriceINR, multipliers.flipkartMin, multipliers.flipkartMax, productName + '_flipkart');
-
-        const amazonTitle = generateIndianTitle({ ...identity, category }, 'Amazon India');
-        const flipkartTitle = generateIndianTitle({ ...identity, category }, 'Flipkart');
-
-        const amazonSimilarity = calculateSimilarity(fullIdentity, amazonTitle);
-        const flipkartSimilarity = calculateSimilarity(fullIdentity, flipkartTitle);
-
-        console.log(`[PriceComparisonAgent] Simulated Amazon: ₹${amazonPrice} — "${amazonTitle}" (${amazonSimilarity}% match)`);
-        console.log(`[PriceComparisonAgent] Simulated Flipkart: ₹${flipkartPrice} — "${flipkartTitle}" (${flipkartSimilarity}% match)`);
-
-        amazonResult = {
-            price: amazonPrice,
-            available: true,
-            marketplace: 'Amazon India',
-            title: amazonTitle,
-            matchScore: amazonSimilarity,
-            matchStatus: amazonSimilarity >= SIMILARITY_THRESHOLD ? 'simulated_match' : 'approximate',
-            url: `https://www.amazon.in/s?k=${encodeURIComponent(fullIdentity)}`,
-        };
-
-        flipkartResult = {
-            price: flipkartPrice,
-            available: true,
-            marketplace: 'Flipkart',
-            title: flipkartTitle,
-            matchScore: flipkartSimilarity,
-            matchStatus: flipkartSimilarity >= SIMILARITY_THRESHOLD ? 'simulated_match' : 'approximate',
-            url: `https://www.flipkart.com/search?q=${encodeURIComponent(fullIdentity)}`,
-        };
+    } else {
+        // Real products without verified Indian marketplace listings: never fabricate simulated prices
+        console.log('[PriceComparisonAgent] No verified Indian marketplace listing available — returning unavailable');
     }
 
     // ── Build final result ──
@@ -329,15 +300,16 @@ async function priceComparisonAgent(productName, category, basePriceINR, identit
             amazonIndia: amazonResult || {
                 available: false,
                 marketplace: 'Amazon India',
-                matchStatus: 'not_found',
+                matchStatus: 'unavailable',
                 url: `https://www.amazon.in/s?k=${encodeURIComponent(fullIdentity)}`,
             },
             flipkart: flipkartResult || {
                 available: false,
                 marketplace: 'Flipkart',
-                matchStatus: 'not_found',
+                matchStatus: 'unavailable',
                 url: `https://www.flipkart.com/search?q=${encodeURIComponent(fullIdentity)}`,
             },
+            isDemoData: Boolean(demo && demo.indianPrices),
             averageIndianPrice: averagePrice,
             bestLocalPrice: validPrices.length > 0 ? Math.min(...validPrices) : null,
             noExactMatchMessage: !hasExactMatch && hasAnyMatch

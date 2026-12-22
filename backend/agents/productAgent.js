@@ -243,7 +243,9 @@ function extractAppleModel(text) {
   if (!text) return null;
   const patterns = [
     /iPhone\s+(15\s+Pro\s+Max|15\s+Pro|15\s+Plus|15|14\s+Pro\s+Max|14\s+Pro|14\s+Plus|14|13\s+mini|13\s+Pro\s+Max|13\s+Pro|13|12|SE)/i,
-    /MacBook\s+(Air|Pro)\s*(M1|M2|M3)?\s*(13|14|15|16)?/i,
+    /MacBook\s+(Air|Pro)\s*(M1|M2|M3|M4)?\s*(13|14|15|16)?/i,
+    /ThinkPad\s+[A-Z]\d+\s*(Carbon|Yoga|Nano)?\s*(Gen\s*\d+)?/i,
+    /(IdeaPad|Legion|XPS|Latitude|Inspiron|ZenBook|VivoBook|Spectre|EliteBook|Pavilion|ProBook|ROG)\s*[A-Za-z0-9\s-]*/i,
     /iPad\s+(Pro|Air|mini)?\s*(M1|M2|M3)?\s*(11|12\.9|10\.9)?/i,
     /AirPods\s+(Pro\s+2nd\s+Gen|Pro|Max|3rd\s+Gen|2nd\s+Gen)?/i,
     /Apple\s+Watch\s+(Ultra\s+2|Ultra|Series\s+9|Series\s+8|SE)/i,
@@ -908,6 +910,12 @@ productAgent._internal = {
   identifyMarketplace,
   detectCurrency,
   detectCountry,
+  detectCategory,
+  extractBrand,
+  extractAppleModel,
+  extractStorage,
+  extractColor,
+  buildFullIdentity,
   isValidHttpUrl,
   isBlockedOrCaptchaHtml,
   matchDemoProduct,
